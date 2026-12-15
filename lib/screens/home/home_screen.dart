@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../utils/app_routes.dart';
 import '../../widgets/app_logo.dart';
@@ -9,8 +10,10 @@ import '../income/income_screen.dart';
 import '../expense/expense_screen.dart';
 import '../statistics/statistics_screen.dart';
 import '../budget/set_budget_screen.dart';
-import '../transactions/transaction_history_screen.dart';
+import '../loans/loans_screen.dart';
+import '../categories/category_helpers.dart';
 import '../transactions/transfer_screen.dart';
+import '../transactions/transaction_history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -52,13 +55,39 @@ class _HomeScreenState extends State<HomeScreen> {
   double monthExpense = 0;
   Map<int, double> monthDailyNet = {}; // day of month -> income - expense
 
+  // Expense breakdown card: one day, grouped by category
+  DateTime breakdownDate = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    DateTime.now().day,
+  );
+  List<Map<String, dynamic>> breakdownGroups =
+      []; // name,color,icon,total,items
+  Set<String> expandedGroups = {};
+
+  // Month summary boxes (Income / Expense / Savings) - month can be changed
+  DateTime summaryMonth = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    1,
+  );
+  double summaryIncome = 0;
+  double summaryExpense = 0;
+  double get summarySavings => summaryIncome - summaryExpense;
+
   // No-spend calendar (current month)
   Map<int, double> dailyExpense = {}; // day of month -> actual expense
   DateTime? firstRecordDate; // first day the user ever recorded anything
   double actualExpense = 0;
 
   bool isLoadingData = true;
+  bool hideBalances = false; // Settings > Hide balances
+  bool hasLoadedOnce = false; // true after the first load finishes
   String? dataError;
+
+  // Show a dash instead of a fake 0 until real numbers have arrived
+  bool get showPlaceholder =>
+      (isLoadingData && !hasLoadedOnce) || dataError != null;
 
   @override
   void initState() {
@@ -66,7 +95,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadDashboardData();
   }
 
+  Future<void> _loadHidePreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    final hide = prefs.getBool('settings_hide_balances') ?? false;
+    if (mounted && hide != hideBalances) setState(() => hideBalances = hide);
+  }
+
   Future<void> _loadDashboardData() async {
+    await _loadHidePreference();
     if (mounted) {
       setState(() {
         isLoadingData = true;
@@ -110,17 +146,22 @@ class _HomeScreenState extends State<HomeScreen> {
         expenseCategories = List<Map<String, dynamic>>.from(expenseRows);
 
         isLoadingData = false;
+        hasLoadedOnce = true;
         dataError = null;
       });
 
       await _loadActualOverview();
       await _loadNoSpendData();
+      await _loadMonthSummary();
+      await _loadBreakdown();
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
         isLoadingData = false;
-        dataError = 'Could not load your financial accounts.';
+        hasLoadedOnce = true;
+        dataError =
+            'We could not load your data. Check your connection and try again.';
       });
 
       debugPrint('Dashboard data loading error: $error');
@@ -272,6 +313,399 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (context) => SetBudgetScreen(recordsTable: _recordsTable),
       ),
     );
+  }
+
+  // ---------- Expense breakdown (one day, by category) ----------
+
+  Future<void> _loadBreakdown() async {
+    try {
+      final supabase = Supabase.instance.client;
+      final user = supabase.auth.currentUser;
+      if (user == null) return;
+
+      final rows = List<Map<String, dynamic>>.from(
+        await supabase
+            .from(_recordsTable)
+            .select('amount, description, category_id')
+            .eq('user_id', user.id)
+            .eq('record_type', 'expense')
+            .eq('record_date', _dateKey(breakdownDate)),
+      );
+
+      final cats = List<Map<String, dynamic>>.from(
+        await supabase
+            .from('categories')
+            .select('id, name, icon, color')
+            .eq('user_id', user.id),
+      );
+      final info = {for (final c in cats) c['id'].toString(): c};
+
+      const palette = [
+        Color(0xFFE9A39B),
+        Color(0xFF75D7B0),
+        Color(0xFFF2B8AE),
+        Color(0xFFB76E79),
+        Color(0xFFD9C3C0),
+        Color(0xFF9FB8E8),
+        Color(0xFFE8D28F),
+      ];
+
+      final groups = <String, Map<String, dynamic>>{};
+
+      for (final row in rows) {
+        final amount = (row['amount'] as num?)?.toDouble() ?? 0;
+        final category = info[row['category_id']?.toString()];
+        final name = category?['name']?.toString() ?? 'Other';
+        final note = row['description']?.toString().trim() ?? '';
+
+        final group = groups.putIfAbsent(
+          name,
+          () => {
+            'name': name,
+            'icon': category?['icon'],
+            'color': category?['color'],
+            'total': 0.0,
+            'items': <Map<String, dynamic>>[],
+          },
+        );
+
+        group['total'] = (group['total'] as double) + amount;
+        (group['items'] as List<Map<String, dynamic>>).add({
+          'name': note.isEmpty ? name : note,
+          'amount': amount,
+        });
+      }
+
+      final list = groups.values.toList()
+        ..sort(
+          (a, b) => (b['total'] as double).compareTo(a['total'] as double),
+        );
+
+      for (var i = 0; i < list.length; i++) {
+        list[i]['paint'] = list[i]['color'] is num
+            ? categoryColorFor(list[i]['color'])
+            : palette[i % palette.length];
+      }
+
+      if (!mounted) return;
+      setState(() {
+        breakdownGroups = list;
+        expandedGroups = {};
+      });
+    } catch (error) {
+      debugPrint('Expense breakdown loading error: $error');
+    }
+  }
+
+  Future<void> _changeBreakdownDay(int step) async {
+    setState(() {
+      breakdownDate = breakdownDate.add(Duration(days: step));
+      breakdownDate = DateTime(
+        breakdownDate.year,
+        breakdownDate.month,
+        breakdownDate.day,
+      );
+    });
+    await _loadBreakdown();
+  }
+
+  String _breakdownLabel() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (breakdownDate == today) return 'Today';
+    if (breakdownDate == today.subtract(const Duration(days: 1))) {
+      return 'Yesterday';
+    }
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${breakdownDate.day} ${months[breakdownDate.month - 1]}';
+  }
+
+  Widget _expenseBreakdownCard() {
+    final total = breakdownGroups.fold<double>(
+      0,
+      (sum, g) => sum + (g['total'] as double),
+    );
+    final isToday = _breakdownLabel() == 'Today';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border.withOpacity(.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.pie_chart_outline, color: peach, size: 18),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Expense Breakdown',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () => _changeBreakdownDay(-1),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.chevron_left, color: peach, size: 20),
+                ),
+              ),
+              Text(
+                _breakdownLabel(),
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              InkWell(
+                onTap: isToday ? null : () => _changeBreakdownDay(1),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    Icons.chevron_right,
+                    color: isToday ? border : peach,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (breakdownGroups.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 26),
+              child: Center(
+                child: Text(
+                  'No expenses on this day.',
+                  style: TextStyle(color: muted, fontSize: 12.5),
+                ),
+              ),
+            )
+          else ...[
+            Center(
+              child: SizedBox(
+                width: 150,
+                height: 150,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size(150, 150),
+                      painter: _DonutPainter(
+                        values: [
+                          for (final g in breakdownGroups) g['total'] as double,
+                        ],
+                        colors: [
+                          for (final g in breakdownGroups) g['paint'] as Color,
+                        ],
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Spent',
+                          style: TextStyle(color: muted, fontSize: 10.5),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          money(total),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final g in breakdownGroups) _breakdownRow(g, total),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _breakdownRow(Map<String, dynamic> group, double total) {
+    final name = group['name'] as String;
+    final amount = group['total'] as double;
+    final color = group['paint'] as Color;
+    final percent = total > 0 ? amount / total * 100 : 0.0;
+    final items = group['items'] as List<Map<String, dynamic>>;
+    final open = expandedGroups.contains(name);
+
+    return Column(
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => setState(() {
+            open ? expandedGroups.remove(name) : expandedGroups.add(name);
+          }),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(.16),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    categoryIconFor(group['icon']),
+                    color: color,
+                    size: 16,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${percent.toStringAsFixed(percent == percent.roundToDouble() ? 0 : 1)}%',
+                  style: const TextStyle(color: muted, fontSize: 11.5),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  money(amount),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Icon(
+                  open ? Icons.expand_less : Icons.expand_more,
+                  color: muted,
+                  size: 18,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (open)
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(40, 2, 20, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      item['name'] as String,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    money(item['amount'] as double),
+                    style: const TextStyle(color: muted, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  // ---------- Month summary: Income / Expense / Savings ----------
+  // Income = everything added with "Add Income"; Expense = everything added
+  // with "Add Expense"; Savings = income - expense.
+
+  Future<void> _loadMonthSummary() async {
+    try {
+      final supabase = Supabase.instance.client;
+      final user = supabase.auth.currentUser;
+      if (user == null) return;
+
+      final first = DateTime(summaryMonth.year, summaryMonth.month, 1);
+      final last = DateTime(summaryMonth.year, summaryMonth.month + 1, 0);
+
+      final rows = List<Map<String, dynamic>>.from(
+        await supabase
+            .from(_recordsTable)
+            .select('record_type, amount')
+            .eq('user_id', user.id)
+            .gte('record_date', _dateKey(first))
+            .lte('record_date', _dateKey(last)),
+      );
+
+      double income = 0;
+      double expense = 0;
+      for (final row in rows) {
+        final amount = (row['amount'] as num?)?.toDouble() ?? 0;
+        if (row['record_type'] == 'income') income += amount;
+        if (row['record_type'] == 'expense') expense += amount;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        summaryIncome = income;
+        summaryExpense = expense;
+      });
+    } catch (error) {
+      debugPrint('Month summary loading error: $error');
+    }
+  }
+
+  Future<void> _changeSummaryMonth(int step) async {
+    setState(() {
+      summaryMonth = DateTime(summaryMonth.year, summaryMonth.month + step, 1);
+    });
+    await _loadMonthSummary();
+  }
+
+  String _monthLabel(DateTime d) {
+    const names = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return '${names[d.month - 1]} ${d.year}';
   }
 
   // ---------- No-spend days calendar ----------
@@ -430,9 +864,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  double get remainingBalance {
-    return totalBalance - totalPlannedExpenses;
-  }
+  // Planning was removed, so this is simply your total balance.
+  double get remainingBalance => totalBalance;
 
   double get cardBalance => _getCategoryBalance('card');
 
@@ -448,6 +881,18 @@ class _HomeScreenState extends State<HomeScreen> {
           (total, account) =>
               total + ((account['balance'] as num?)?.toDouble() ?? 0),
         );
+  }
+
+  // "zahra" becomes "Zahra", "mary jane" becomes "Mary Jane"
+  String _capitalized(String text) {
+    return text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .map(
+          (word) =>
+              word.isEmpty ? word : word[0].toUpperCase() + word.substring(1),
+        )
+        .join(' ');
   }
 
   String get displayName {
@@ -492,6 +937,7 @@ class _HomeScreenState extends State<HomeScreen> {
   double convert(double amount) =>
       amount * (exchangeRates[selectedCurrency] ?? 1);
   String money(double amount, {bool decimals = false}) {
+    if (hideBalances) return '${currencySymbols[selectedCurrency] ?? '৳'}••••';
     final value = convert(amount);
     final formatted = decimals
         ? value.abs().toStringAsFixed(2)
@@ -502,18 +948,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
                 (match) => '${match[1]},',
               );
-    return '${currencySymbols[selectedCurrency] ?? '৳'}$formatted';
+    final sign =
+        value < 0 && double.tryParse(formatted.replaceAll(',', '')) != 0
+        ? '-'
+        : '';
+    return '$sign${currencySymbols[selectedCurrency] ?? '৳'}$formatted';
   }
 
   void _openQuickAction(String action) {
-    if (action == 'Add Income') {
-      _push(const IncomeScreen());
-    } else if (action == 'Add Expense') {
-      _push(const ExpenseScreen());
-    } else if (action == 'Set Budget') {
+    if (action == 'Set Budget') {
       _openSetBudget();
-    } else if (action == 'Transfer') {
-      _push(const TransferScreen());
+    } else if (action == 'Goals') {
+      _push(const GoalsScreen());
+    } else if (action == 'Loans') {
+      _push(const LoansScreen());
     } else if (action == 'History') {
       _push(TransactionHistoryScreen(recordsTable: _recordsTable));
     }
@@ -598,10 +1046,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (index == 3) {
-      Navigator.push(
+      await Navigator.push(
         context,
-        MaterialPageRoute(builder: (context) => const GoalsScreen()),
+        MaterialPageRoute(builder: (context) => const TransferScreen()),
       );
+
+      if (mounted) {
+        await _loadDashboardData();
+      }
       return;
     }
 
@@ -694,56 +1146,60 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _topBar(),
-              const SizedBox(height: 22),
-              const Text(
-                'Hello,',
-                style: TextStyle(color: muted, fontSize: 13),
-              ),
-              const SizedBox(height: 3),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      displayName,
-                      style: GoogleFonts.playfairDisplay(
-                        color: const Color(0xFFF5F1EF),
-                        fontSize: 25,
-                        fontWeight: FontWeight.w600,
+        child: RefreshIndicator(
+          color: peach,
+          backgroundColor: card,
+          onRefresh: _loadDashboardData,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _topBar(),
+                const SizedBox(height: 22),
+                const Text(
+                  'Hello,',
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _capitalized(displayName),
+                        style: GoogleFonts.playfairDisplay(
+                          color: const Color(0xFFF5F1EF),
+                          fontSize: 25,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  const Icon(Icons.eco_outlined, color: green, size: 20),
-                ],
-              ),
-              const SizedBox(height: 5),
-              const Text(
-                'Small steps today, big financial freedom tomorrow.',
-                style: TextStyle(color: muted, fontSize: 11.5),
-              ),
-              const SizedBox(height: 18),
-              _balanceCard(),
-              if (!isLoadingData && accounts.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 7),
-                  child: Text(
-                    'No accounts yet — add your cash, bank, or mobile money account to start.',
-                    style: TextStyle(color: muted, fontSize: 11),
-                  ),
+                    const Icon(Icons.eco_outlined, color: green, size: 20),
+                  ],
                 ),
-              const SizedBox(height: 14),
-              _spendingCard(),
-              const SizedBox(height: 14),
-              _quickActions(),
-              const SizedBox(height: 14),
-              _noSpendCard(),
-              const SizedBox(height: 16),
-            ],
+                const SizedBox(height: 5),
+                const Text(
+                  'Small steps today, big financial freedom tomorrow.',
+                  style: TextStyle(color: muted, fontSize: 11.5),
+                ),
+                const SizedBox(height: 14),
+                _balanceCard(),
+                if (dataError != null)
+                  _errorCard()
+                else if (!isLoadingData && accounts.isEmpty)
+                  _firstAccountCard(),
+                const SizedBox(height: 12),
+                _quickActions(),
+                const SizedBox(height: 14),
+                _spendingCard(),
+                const SizedBox(height: 14),
+                _expenseBreakdownCard(),
+                const SizedBox(height: 14),
+                _noSpendCard(),
+                const SizedBox(height: 16),
+              ],
+            ),
           ),
         ),
       ),
@@ -826,6 +1282,118 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _errorCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: red.withOpacity(.5)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, color: red, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              dataError ?? 'Something went wrong.',
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          TextButton(
+            onPressed: _loadDashboardData,
+            style: TextButton.styleFrom(
+              foregroundColor: peach,
+              minimumSize: const Size(48, 44),
+            ),
+            child: const Text(
+              'Try again',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _firstAccountCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: peach.withOpacity(.4)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: peach.withOpacity(.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.account_balance_wallet_outlined,
+              color: peach,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Add your first account',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'Cash, card or mobile money. Your balance and charts start from here.',
+                  style: TextStyle(color: muted, fontSize: 11.5, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const IncomeScreen()),
+              );
+              if (mounted) await _loadDashboardData();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: peach,
+              foregroundColor: background,
+              minimumSize: const Size(64, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Add',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _balanceCard() {
     final status = healthStatus;
     final showTrend = hasMonthTrend;
@@ -834,10 +1402,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final trendColor = change >= 0 ? green : red;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(15, 13, 13, 12),
+      padding: const EdgeInsets.fromLTRB(13, 9, 11, 8),
       decoration: BoxDecoration(
         color: card,
-        borderRadius: BorderRadius.circular(17),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: peach.withOpacity(.35)),
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
@@ -858,7 +1426,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
-                  'Remaining Balance After Today’s Planned Expenses',
+                  'Total Balance',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.white70, fontSize: 11),
@@ -903,10 +1471,10 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Expanded(
                 child: Text(
-                  money(remainingBalance),
+                  showPlaceholder ? '\u2014' : money(remainingBalance),
                   style: GoogleFonts.dmSans(
                     color: const Color(0xFFF5F1EF),
-                    fontSize: 29,
+                    fontSize: 23,
                     fontWeight: FontWeight.w700,
                     height: 1.1,
                   ),
@@ -967,9 +1535,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 155),
+                      constraints: const BoxConstraints(maxWidth: 120),
                       child: SizedBox(
-                        height: 38,
+                        height: 26,
                         width: double.infinity,
                         child: CustomPaint(
                           painter: _TrendPainter(
@@ -985,31 +1553,65 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
 
-          // Account category balances
-          const SizedBox(height: 12),
+          // Month summary: Income / Expense / Savings
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              InkWell(
+                onTap: () => _changeSummaryMonth(-1),
+                child: const Padding(
+                  padding: EdgeInsets.all(3),
+                  child: Icon(Icons.chevron_left, color: peach, size: 18),
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    _monthLabel(summaryMonth),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () => _changeSummaryMonth(1),
+                child: const Padding(
+                  padding: EdgeInsets.all(3),
+                  child: Icon(Icons.chevron_right, color: peach, size: 18),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
           Row(
             children: [
               Expanded(
                 child: _accountBalanceItem(
-                  'Card',
-                  cardBalance,
-                  Icons.credit_card,
+                  'Income',
+                  summaryIncome,
+                  Icons.south_west,
+                  color: green,
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: _accountBalanceItem(
-                  'Cash',
-                  cashBalance,
-                  Icons.money_outlined,
+                  'Expense',
+                  summaryExpense,
+                  Icons.north_east,
+                  color: red,
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: _accountBalanceItem(
-                  'Mobile Banking',
-                  mobileBankingBalance,
-                  Icons.phone_android,
+                  'Savings',
+                  summarySavings,
+                  Icons.savings_outlined,
+                  color: summarySavings < 0 ? red : peach,
                 ),
               ),
             ],
@@ -1019,9 +1621,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _accountBalanceItem(String title, double amount, IconData icon) {
+  Widget _accountBalanceItem(
+    String title,
+    double amount,
+    IconData icon, {
+    Color color = peach,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
       decoration: BoxDecoration(
         color: cardLight,
         borderRadius: BorderRadius.circular(10),
@@ -1032,7 +1639,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Row(
             children: [
-              Icon(icon, color: peach, size: 13),
+              Icon(icon, color: color, size: 13),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
@@ -1049,10 +1656,10 @@ class _HomeScreenState extends State<HomeScreen> {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              money(amount),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
+              showPlaceholder ? '\u2014' : money(amount),
+              style: TextStyle(
+                color: color,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -1064,11 +1671,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _quickActions() {
     final actions = [
-      (Icons.add_circle_outline, 'Add\nIncome', green),
-      (Icons.remove_circle_outline, 'Add\nExpense', red),
       (Icons.track_changes_outlined, 'Set\nBudget', const Color(0xFFD9C3C0)),
-      (Icons.swap_horiz, 'Transfer', peachLight),
+      (Icons.flag_outlined, 'Goals', peachLight),
       (Icons.receipt_long_outlined, 'History', peach),
+      (Icons.people_alt_outlined, 'Loans', green),
     ];
 
     return GridView.builder(
@@ -1076,10 +1682,10 @@ class _HomeScreenState extends State<HomeScreen> {
       physics: const NeverScrollableScrollPhysics(),
       itemCount: actions.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+        crossAxisCount: 4,
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
-        mainAxisExtent: 70,
+        mainAxisExtent: 64,
       ),
       itemBuilder: (context, index) {
         final action = actions[index];
@@ -1717,7 +2323,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: const Icon(Icons.add, color: background, size: 28),
               ),
             ),
-            _navItem(Icons.track_changes_outlined, 'Goals', 3),
+            _navItem(Icons.swap_horiz_rounded, 'Transaction', 3),
             _navItem(Icons.grid_view_rounded, 'More', 4),
           ],
         ),

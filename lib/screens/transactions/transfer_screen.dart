@@ -30,6 +30,11 @@ class _TransferScreenState extends State<TransferScreen> {
   String? toId;
   DateTime selectedDate = DateTime.now();
 
+  List<Map<String, dynamic>> transfers = []; // recent transfers
+
+  // Becomes true after a transfer is saved (returned when the screen closes)
+  bool didSave = false;
+
   bool isLoading = true;
   bool isSaving = false;
 
@@ -108,10 +113,24 @@ class _TransferScreenState extends State<TransferScreen> {
 
       if (!mounted) return;
 
+      bool stillThere(String? id) =>
+          id != null && rows.any((a) => a['id'].toString() == id);
+
+      await _loadTransfers();
+
+      if (!mounted) return;
+
       setState(() {
         accounts = rows;
-        fromId = rows.isNotEmpty ? rows[0]['id'].toString() : null;
-        toId = rows.length > 1 ? rows[1]['id'].toString() : null;
+        if (!stillThere(fromId)) {
+          fromId = rows.isNotEmpty ? rows[0]['id'].toString() : null;
+        }
+        if (!stillThere(toId) || toId == fromId) {
+          toId = rows
+              .map((a) => a['id'].toString())
+              .where((id) => id != fromId)
+              .firstOrNull;
+        }
         isLoading = false;
       });
     } catch (e) {
@@ -120,6 +139,79 @@ class _TransferScreenState extends State<TransferScreen> {
       setState(() => isLoading = false);
       _message('Could not load your accounts: ${_errorText(e)}');
     }
+  }
+
+  Future<void> _loadTransfers() async {
+    try {
+      final user = supabase.auth.currentUser;
+      if (user == null) return;
+
+      transfers = List<Map<String, dynamic>>.from(
+        await supabase
+            .from('account_transfers')
+            .select(
+              'id, from_account_id, to_account_id, amount, note, transfer_date',
+            )
+            .eq('user_id', user.id)
+            .order('transfer_date', ascending: false)
+            .order('created_at', ascending: false)
+            .limit(15),
+      );
+    } catch (e) {
+      // The list is a bonus; the form still works without it.
+    }
+  }
+
+  Future<void> _deleteTransfer(Map<String, dynamic> transfer) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: cardLight,
+        title: const Text(
+          'Delete this transfer?',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: const Text(
+          'The money goes back to the account it came from.',
+          style: TextStyle(color: muted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel', style: TextStyle(color: muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete', style: TextStyle(color: red)),
+          ),
+        ],
+      ),
+    );
+
+    if (ok != true) return;
+
+    try {
+      await supabase.rpc(
+        'delete_account_transfer',
+        params: {'p_transfer_id': transfer['id']},
+      );
+      didSave = true;
+      await _loadAccounts();
+    } catch (e) {
+      if (mounted) _message('Could not delete: ${_errorText(e)}');
+    }
+  }
+
+  String _typeLabel(String? type) {
+    if (type == 'card') return 'Card';
+    if (type == 'mobile_banking') return 'Mobile Banking';
+    return 'Cash';
+  }
+
+  String _accountLabel(String? id) {
+    final a = _account(id);
+    if (a == null) return 'Account';
+    return '${_typeLabel(a['account_type']?.toString())} · ${a['account_name']}';
   }
 
   Future<void> _chooseDate() async {
@@ -210,8 +302,13 @@ class _TransferScreenState extends State<TransferScreen> {
 
       if (!mounted) return;
 
+      didSave = true;
+      amountController.clear();
+      noteController.clear();
+      await _loadAccounts();
+      if (!mounted) return;
+      setState(() => isSaving = false);
       _message('Transfer completed.');
-      Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
 
@@ -224,197 +321,298 @@ class _TransferScreenState extends State<TransferScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: background,
-      appBar: AppBar(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) Navigator.pop(context, didSave);
+      },
+      child: Scaffold(
         backgroundColor: background,
-        foregroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        title: const Text(
-          'Transfer Money',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 21),
+        appBar: AppBar(
+          backgroundColor: background,
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          title: const Text(
+            'Transfer Money',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 21),
+          ),
         ),
-      ),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator(color: peach))
-          : accounts.length < 2
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(28),
-                child: Text(
-                  'You need at least two accounts to make a transfer.\n'
-                  'Add another account from My Funds first.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: muted, height: 1.6),
-                ),
-              ),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: card,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: peach.withOpacity(.35)),
+        body: isLoading
+            ? const Center(child: CircularProgressIndicator(color: peach))
+            : accounts.length < 2
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(28),
+                  child: Text(
+                    'You need at least two accounts to make a transfer.\n'
+                    'Add another account from the Add Income screen first.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: muted, height: 1.6),
                   ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.swap_horiz, color: peach, size: 20),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Move money between your own accounts. A transfer '
-                          'is not counted as income or expense.',
-                          style: TextStyle(
-                            color: muted,
-                            fontSize: 12,
-                            height: 1.5,
+                ),
+              )
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: peach.withOpacity(.35)),
+                    ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.swap_horiz, color: peach, size: 20),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Move money between your own accounts. A transfer '
+                            'is not counted as income or expense.',
+                            style: TextStyle(
+                              color: muted,
+                              fontSize: 12,
+                              height: 1.5,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 22),
-                _label('From'),
-                _accountDropdown(fromId, _onFromChanged),
-                const SizedBox(height: 6),
-                Text(
-                  'Available: ${_money(_balance(fromId))}',
-                  style: const TextStyle(color: muted, fontSize: 11.5),
-                ),
+                  const SizedBox(height: 22),
+                  _label('From'),
+                  _accountDropdown(fromId, _onFromChanged),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Available: ${_money(_balance(fromId))}',
+                    style: const TextStyle(color: muted, fontSize: 11.5),
+                  ),
 
-                const SizedBox(height: 10),
-                Center(
-                  child: GestureDetector(
-                    onTap: _swap,
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: card,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: peach.withOpacity(.5)),
-                      ),
-                      child: const Icon(
-                        Icons.swap_vert,
-                        color: peach,
-                        size: 22,
+                  const SizedBox(height: 10),
+                  Center(
+                    child: GestureDetector(
+                      onTap: _swap,
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: card,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: peach.withOpacity(.5)),
+                        ),
+                        child: const Icon(
+                          Icons.swap_vert,
+                          color: peach,
+                          size: 22,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
+                  const SizedBox(height: 10),
 
-                _label('To'),
-                _accountDropdown(toId, _onToChanged),
-                const SizedBox(height: 6),
-                Text(
-                  'Current: ${_money(_balance(toId))}',
-                  style: const TextStyle(color: muted, fontSize: 11.5),
-                ),
+                  _label('To'),
+                  _accountDropdown(toId, _onToChanged),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Current: ${_money(_balance(toId))}',
+                    style: const TextStyle(color: muted, fontSize: 11.5),
+                  ),
 
-                const SizedBox(height: 22),
-                _label('Amount'),
-                TextField(
-                  controller: amountController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  style: const TextStyle(color: Colors.white, fontSize: 18),
-                  decoration: _decoration('Enter amount').copyWith(
-                    prefixText: '৳ ',
-                    prefixStyle: const TextStyle(color: peach, fontSize: 18),
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    style: TextButton.styleFrom(foregroundColor: peach),
-                    onPressed: () {
-                      final full = _balance(fromId);
-                      amountController.text = full == full.roundToDouble()
-                          ? full.toStringAsFixed(0)
-                          : full.toStringAsFixed(2);
-                    },
-                    child: const Text('Transfer full balance'),
-                  ),
-                ),
-
-                if (!currenciesMatch)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      'These accounts use different currencies, so money '
-                      'cannot be moved between them.',
-                      style: TextStyle(color: red, fontSize: 12, height: 1.5),
+                  const SizedBox(height: 22),
+                  _label('Amount'),
+                  TextField(
+                    controller: amountController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
-                  )
-                else if (amount > 0)
-                  _afterTransferPreview(),
-
-                const SizedBox(height: 12),
-                _label('Note (optional)'),
-                TextField(
-                  controller: noteController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: _decoration('e.g. Cash deposited to bKash'),
-                ),
-
-                const SizedBox(height: 18),
-                _label('Date'),
-                OutlinedButton.icon(
-                  onPressed: _chooseDate,
-                  icon: const Icon(Icons.calendar_month, size: 18),
-                  label: Text(
-                    '${selectedDate.day.toString().padLeft(2, '0')}/'
-                    '${selectedDate.month.toString().padLeft(2, '0')}/'
-                    '${selectedDate.year}',
+                    style: const TextStyle(color: Colors.white, fontSize: 18),
+                    decoration: _decoration('Enter amount').copyWith(
+                      prefixText: '৳ ',
+                      prefixStyle: const TextStyle(color: peach, fontSize: 18),
+                    ),
                   ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: peach,
-                    side: const BorderSide(color: peach),
-                    padding: const EdgeInsets.all(15),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      style: TextButton.styleFrom(foregroundColor: peach),
+                      onPressed: () {
+                        final full = _balance(fromId);
+                        amountController.text = full == full.roundToDouble()
+                            ? full.toStringAsFixed(0)
+                            : full.toStringAsFixed(2);
+                      },
+                      child: const Text('Transfer full balance'),
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 28),
-                SizedBox(
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: isSaving ? null : _save,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: peach,
-                      foregroundColor: background,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                  if (!currenciesMatch)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        'These accounts use different currencies, so money '
+                        'cannot be moved between them.',
+                        style: TextStyle(color: red, fontSize: 12, height: 1.5),
                       ),
+                    )
+                  else if (amount > 0)
+                    _afterTransferPreview(),
+
+                  const SizedBox(height: 12),
+                  _label('Note (optional)'),
+                  TextField(
+                    controller: noteController,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: _decoration('e.g. Cash deposited to bKash'),
+                  ),
+
+                  const SizedBox(height: 18),
+                  _label('Date'),
+                  OutlinedButton.icon(
+                    onPressed: _chooseDate,
+                    icon: const Icon(Icons.calendar_month, size: 18),
+                    label: Text(
+                      '${selectedDate.day.toString().padLeft(2, '0')}/'
+                      '${selectedDate.month.toString().padLeft(2, '0')}/'
+                      '${selectedDate.year}',
                     ),
-                    child: isSaving
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: background,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: peach,
+                      side: const BorderSide(color: peach),
+                      padding: const EdgeInsets.all(15),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+                  SizedBox(
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: isSaving ? null : _save,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: peach,
+                        foregroundColor: background,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: isSaving
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: background,
+                              ),
+                            )
+                          : const Text(
+                              'Transfer',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
                             ),
-                          )
-                        : const Text(
-                            'Transfer',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
-                          ),
+                    ),
                   ),
-                ),
-              ],
+
+                  const SizedBox(height: 28),
+                  _recentTransfers(),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _recentTransfers() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'RECENT TRANSFERS',
+          style: TextStyle(
+            color: muted,
+            letterSpacing: 1.3,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (transfers.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: Text('No transfers yet.', style: TextStyle(color: muted)),
             ),
+          )
+        else
+          for (final t in transfers)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: border.withOpacity(.6)),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    backgroundColor: Color(0xFF211E22),
+                    child: Icon(Icons.swap_horiz, color: peachLight, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_accountLabel(t['from_account_id']?.toString())}'
+                          '  →  ${_accountLabel(t['to_account_id']?.toString())}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          [
+                            t['transfer_date'].toString().substring(0, 10),
+                            if ((t['note']?.toString().trim() ?? '').isNotEmpty)
+                              t['note'].toString().trim(),
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: muted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    _money((t['amount'] as num?)?.toDouble() ?? 0),
+                    style: const TextStyle(
+                      color: peach,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete transfer',
+                    onPressed: () => _deleteTransfer(t),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.white38,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      ],
     );
   }
 

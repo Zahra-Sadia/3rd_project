@@ -28,7 +28,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   final supabase = Supabase.instance.client;
 
   List<Map<String, dynamic>> accounts = [];
-  List<Map<String, dynamic>> categories = [];
+  Map<String, Map<String, dynamic>> categoryInfo = {}; // id -> category
 
   // Actual income / expense records
   List<Map<String, dynamic>> periodRecords = []; // selected Week/Month/Year
@@ -97,19 +97,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           .eq('user_id', user.id)
           .order('created_at', ascending: false);
 
-      final categoryResponse = await supabase
-          .from('categories')
-          .select(
-            'id, name, category_type, icon, color, planned_amount, period_key',
-          )
-          .eq('user_id', user.id)
-          .gte('period_key', dateKey(periodStart))
-          .lte('period_key', dateKey(periodEnd))
-          .order('created_at', ascending: false);
-
       final periodRecordResponse = await supabase
           .from(recordsTable)
-          .select('record_type, amount, record_date')
+          .select('record_type, amount, record_date, description, category_id')
           .eq('user_id', user.id)
           .gte('record_date', dateKey(periodStart))
           .lte('record_date', dateKey(periodEnd));
@@ -124,8 +114,16 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           .gte('record_date', dateKey(sixMonthStart))
           .lte('record_date', dateKey(sixMonthEnd));
 
+      final categoryResponse = await supabase
+          .from('categories')
+          .select('id, name, icon, color')
+          .eq('user_id', user.id);
+
       accounts = List<Map<String, dynamic>>.from(accountResponse);
-      categories = List<Map<String, dynamic>>.from(categoryResponse);
+      categoryInfo = {
+        for (final c in List<Map<String, dynamic>>.from(categoryResponse))
+          c['id'].toString(): c,
+      };
       periodRecords = List<Map<String, dynamic>>.from(periodRecordResponse);
       sixMonthRecords = List<Map<String, dynamic>>.from(sixMonthResponse);
     } catch (e) {
@@ -161,36 +159,28 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  // Total planned income for the selected week, month, or year.
-  double get plannedIncome {
-    return categories
-        .where((item) => item['category_type'] == 'income')
-        .fold<double>(0, (total, item) => total + _amount(item));
-  }
+  // Everything added with "Add Income" in the selected period.
+  double get plannedIncome => _sumRecords('income');
 
-  // Total planned expenses for the selected period.
-  double get plannedExpenses {
-    return categories
-        .where((item) => item['category_type'] == 'expense')
-        .fold<double>(0, (total, item) => total + _amount(item));
-  }
+  // Everything added with "Add Expense" in the selected period.
+  double get plannedExpenses => _sumRecords('expense');
 
-  // Planned savings for the selected period.
-  double get plannedSavings {
-    return plannedIncome - plannedExpenses;
-  }
+  // Savings = income - expenses.
+  double get plannedSavings => plannedIncome - plannedExpenses;
 
-  // Current recorded account balance after the selected period's
-  // planned expenses.
-  double get remainingBalance {
-    return totalBalance - plannedExpenses;
-  }
+  double get remainingBalance => totalBalance;
 
-  // Planned savings percentage for the selected period.
+  // Savings percentage = savings / income x 100
   double get savingsRate {
     if (plannedIncome <= 0) return 0;
 
     return (plannedSavings / plannedIncome) * 100;
+  }
+
+  double _sumRecords(String type) {
+    return periodRecords
+        .where((r) => r['record_type'] == type)
+        .fold<double>(0, (sum, r) => sum + _recordAmount(r));
   }
 
   double _recordAmount(Map<String, dynamic> record) {
@@ -306,11 +296,42 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
+  // Expenses grouped by their category (older entries: by their note).
   List<Map<String, dynamic>> get expenseCategories {
-    return categories
-        .where((item) => item['category_type'] == 'expense')
-        .toList()
-      ..sort((a, b) => _amount(b).compareTo(_amount(a)));
+    const palette = [
+      0xFFE9A39B,
+      0xFF75D7B0,
+      0xFFF2B8AE,
+      0xFFB76E79,
+      0xFFD9C3C0,
+      0xFFE58B83,
+    ];
+    final totals = <String, double>{};
+    final style = <String, Map<String, dynamic>>{};
+
+    for (final r in periodRecords.where((r) => r['record_type'] == 'expense')) {
+      final info = categoryInfo[r['category_id']?.toString()];
+      final note = r['description']?.toString().trim() ?? '';
+      final name = info != null
+          ? info['name']?.toString() ?? 'Other'
+          : (note.isEmpty ? 'Other' : note);
+
+      totals[name] = (totals[name] ?? 0) + _recordAmount(r);
+      if (info != null) style[name] = info;
+    }
+
+    final list = totals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return [
+      for (var i = 0; i < list.length; i++)
+        {
+          'name': list[i].key,
+          'planned_amount': list[i].value,
+          'color': style[list[i].key]?['color'] ?? palette[i % palette.length],
+          'icon': style[list[i].key]?['icon'] ?? Icons.sell_outlined.codePoint,
+        },
+    ];
   }
 
   String money(double amount) {
@@ -477,7 +498,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
                   sectionTitle(
                     'Income vs spending',
-                    subtitle: 'Planned amounts · $periodLabel',
+                    subtitle: 'Money you added · $periodLabel',
                   ),
                   _incomeSpendingCard(),
 
@@ -495,7 +516,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
                   sectionTitle(
                     'Expense categories',
-                    subtitle: 'Where your planned expenses go',
+                    subtitle: 'Where your money goes · by category',
                   ),
                   _categoriesCard(),
 
@@ -511,14 +532,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                     subtitle: 'Actual income minus actual expenses',
                   ),
                   _sixMonthSavingsCard(),
-
-                  const SizedBox(height: 25),
-
-                  sectionTitle(
-                    'Remaining balance',
-                    subtitle: 'Current balance after planned expenses',
-                  ),
-                  _remainingBalanceCard(),
 
                   const SizedBox(height: 25),
 
@@ -578,7 +591,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       children: [
         Expanded(
           child: _summaryCard(
-            title: 'planned Income',
+            title: 'Income',
             amount: money(plannedIncome),
             color: green,
             icon: Icons.arrow_downward_rounded,
@@ -587,7 +600,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         const SizedBox(width: 9),
         Expanded(
           child: _summaryCard(
-            title: 'planned Expenses',
+            title: 'Expenses',
             amount: money(plannedExpenses),
             color: red,
             icon: Icons.arrow_upward_rounded,
@@ -596,7 +609,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         const SizedBox(width: 9),
         Expanded(
           child: _summaryCard(
-            title: 'planned Savings',
+            title: 'Savings',
             amount: money(plannedSavings),
             color: peach,
             icon: Icons.savings_outlined,
@@ -661,7 +674,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _legendDot(green, 'Planned income'),
+          _legendDot(green, 'Income'),
           const SizedBox(height: 15),
           _amountBar(
             label: 'Income',
@@ -682,7 +695,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Planned savings',
+                'Savings',
                 style: TextStyle(color: muted, fontSize: 12),
               ),
               Text(
@@ -696,7 +709,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             ],
           ),
           if (plannedIncome == 0 && plannedExpenses == 0)
-            emptyMessage('Add planned income and expenses to see your chart.'),
+            emptyMessage('Add income and expenses to see your chart.'),
         ],
       ),
     );
@@ -762,9 +775,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   Widget _categoriesCard() {
     if (expenseCategories.isEmpty) {
       return cardContainer(
-        child: emptyMessage(
-          'No planned expense categories found for $periodLabel.',
-        ),
+        child: emptyMessage('No expenses added for $periodLabel.'),
       );
     }
 
@@ -775,7 +786,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Total planned expenses',
+                'Total expenses',
                 style: TextStyle(color: muted, fontSize: 12),
               ),
               Text(
@@ -1075,7 +1086,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Your planned savings rate',
+                  'Your savings rate',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 14,
@@ -1085,8 +1096,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 const SizedBox(height: 7),
                 Text(
                   plannedIncome > 0
-                      ? 'You plan to save ${money(plannedSavings)} from ${money(plannedIncome)} income.'
-                      : 'Add planned income to calculate your savings rate.',
+                      ? 'You saved ${money(plannedSavings)} from ${money(plannedIncome)} income.'
+                      : 'Add income to calculate your savings rate.',
                   style: const TextStyle(
                     color: muted,
                     fontSize: 11,
@@ -1095,68 +1106,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _remainingBalanceCard() {
-    return cardContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Current account balance',
-            style: TextStyle(color: muted, fontSize: 11),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            money(totalBalance),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 19,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Planned expenses',
-                style: TextStyle(color: muted, fontSize: 12),
-              ),
-              Text(
-                '- ${money(plannedExpenses)}',
-                style: const TextStyle(color: red, fontSize: 12),
-              ),
-            ],
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Divider(color: border),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Remaining balance',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                money(remainingBalance),
-                style: TextStyle(
-                  color: remainingBalance >= 0 ? peach : red,
-                  fontSize: 19,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
           ),
         ],
       ),

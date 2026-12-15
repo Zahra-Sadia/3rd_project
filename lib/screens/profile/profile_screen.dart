@@ -23,16 +23,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final nameController = TextEditingController();
   final emailController = TextEditingController();
 
-  // Financial Information
-  final incomeController = TextEditingController(text: "50000");
-  final savingsController = TextEditingController(text: "10000");
-
-  // Financial Goal
-  final goalAmountController = TextEditingController(text: "100000");
-
-  String currency = "BDT";
-  String financialGoal = "Emergency Fund";
-
   @override
   void initState() {
     super.initState();
@@ -50,9 +40,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     nameController.dispose();
     emailController.dispose();
-    incomeController.dispose();
-    savingsController.dispose();
-    goalAmountController.dispose();
     super.dispose();
   }
 
@@ -205,154 +192,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     enabled: false,
                     style: const TextStyle(color: textColor),
                     decoration: inputDecoration("Email", Icons.email_outlined),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 28),
-
-            // ==============================
-            // FINANCIAL PREFERENCES
-            // ==============================
-            sectionTitle(
-              "Financial Preferences",
-              Icons.account_balance_wallet_outlined,
-            ),
-
-            const SizedBox(height: 12),
-
-            profileCard(
-              Column(
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: currency,
-
-                    onChanged: isEditing
-                        ? (value) {
-                            setState(() {
-                              currency = value!;
-                            });
-                          }
-                        : null,
-
-                    dropdownColor: cardColor,
-
-                    style: const TextStyle(color: textColor),
-
-                    decoration: inputDecoration(
-                      "Currency",
-                      Icons.currency_exchange,
-                    ),
-
-                    items: const [
-                      DropdownMenuItem(
-                        value: "BDT",
-                        child: Text("BDT - Bangladeshi Taka"),
-                      ),
-                      DropdownMenuItem(
-                        value: "USD",
-                        child: Text("USD - US Dollar"),
-                      ),
-                      DropdownMenuItem(value: "EUR", child: Text("EUR - Euro")),
-                      DropdownMenuItem(
-                        value: "GBP",
-                        child: Text("GBP - Pound"),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 28),
-
-            // ==============================
-            // FINANCIAL GOALS
-            // ==============================
-            sectionTitle("Financial Goals", Icons.flag_outlined),
-
-            const SizedBox(height: 12),
-
-            profileCard(
-              Column(
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: financialGoal,
-
-                    onChanged: isEditing
-                        ? (value) {
-                            setState(() {
-                              financialGoal = value!;
-                            });
-                          }
-                        : null,
-
-                    dropdownColor: cardColor,
-
-                    style: const TextStyle(color: textColor),
-
-                    decoration: inputDecoration(
-                      "Financial Goal",
-                      Icons.flag_outlined,
-                    ),
-
-                    items: const [
-                      DropdownMenuItem(
-                        value: "Emergency Fund",
-                        child: Text("Emergency Fund"),
-                      ),
-                      DropdownMenuItem(
-                        value: "Buy a House",
-                        child: Text("Buy a House"),
-                      ),
-                      DropdownMenuItem(
-                        value: "Education",
-                        child: Text("Education"),
-                      ),
-                      DropdownMenuItem(value: "Travel", child: Text("Travel")),
-                      DropdownMenuItem(
-                        value: "Investment",
-                        child: Text("Investment"),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 15),
-
-                  textField(
-                    "Target Amount",
-                    Icons.track_changes_outlined,
-                    goalAmountController,
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 28),
-
-            // ==============================
-            // INCOME & SAVINGS
-            // ==============================
-            sectionTitle("Financial Information", Icons.savings_outlined),
-
-            const SizedBox(height: 12),
-
-            profileCard(
-              Column(
-                children: [
-                  textField(
-                    "Monthly Income",
-                    Icons.payments_outlined,
-                    incomeController,
-                  ),
-
-                  const SizedBox(height: 15),
-
-                  textField(
-                    "Monthly Savings",
-                    Icons.savings_outlined,
-                    savingsController,
                   ),
                 ],
               ),

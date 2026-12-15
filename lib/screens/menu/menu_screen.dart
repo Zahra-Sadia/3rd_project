@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../utils/app_routes.dart';
 
@@ -59,19 +60,6 @@ class MenuScreen extends StatelessWidget {
             ),
 
             const SizedBox(height: 12),
-
-            // Accounts
-            menuItem(
-              context,
-              icon: Icons.account_balance_wallet_outlined,
-              title: 'My Funds',
-              subtitle: 'Manage cards, cash and mobile banking',
-              onTap: () {
-                Navigator.pushNamed(context, AppRoutes.accounts);
-              },
-            ),
-
-            const SizedBox(height: 12),
             //settings
             menuItem(
               context,
@@ -80,34 +68,6 @@ class MenuScreen extends StatelessWidget {
               subtitle: 'Manage your app settings',
               onTap: () {
                 Navigator.pushNamed(context, AppRoutes.settings);
-              },
-            ),
-
-            const SizedBox(height: 28),
-
-            // Security section
-            const Text(
-              'Security',
-              style: TextStyle(
-                color: subTextColor,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            menuItem(
-              context,
-              icon: Icons.lock_outline,
-              title: 'Security',
-              subtitle: 'Password and security options',
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Security settings coming soon'),
-                  ),
-                );
               },
             ),
 
@@ -149,16 +109,56 @@ class MenuScreen extends StatelessWidget {
               subtitle: 'Sign out of your account',
               iconColor: Colors.redAccent,
               titleColor: Colors.redAccent,
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Logout will be added soon')),
-                );
-              },
+              onTap: () => _confirmLogout(context),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _confirmLogout(BuildContext context) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: cardColor,
+        title: const Text('Log out?', style: TextStyle(color: textColor)),
+        content: const Text(
+          'You will need to log in again to see your data.',
+          style: TextStyle(color: subTextColor),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel', style: TextStyle(color: subTextColor)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Log out',
+              style: TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      await Supabase.instance.client.auth.signOut();
+      if (!context.mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.login,
+        (route) => false,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not log out. Please try again.')),
+      );
+    }
   }
 
   Widget menuItem(

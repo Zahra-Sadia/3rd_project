@@ -24,6 +24,7 @@ class _Entry {
   final String title;
   final String? accountId;
   final String accountName;
+  final String? accountType; // card | cash | mobile_banking
   final String? toAccountId;
   final String? toAccountName;
   final String? categoryName;
@@ -37,6 +38,7 @@ class _Entry {
     required this.title,
     required this.accountId,
     required this.accountName,
+    this.accountType,
     this.toAccountId,
     this.toAccountName,
     this.categoryName,
@@ -210,6 +212,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           a['id'].toString(): a['account_name']?.toString() ?? 'Account',
       };
 
+      final accountTypes = <String, String>{
+        for (final a in accountRows)
+          a['id'].toString(): a['account_type']?.toString() ?? '',
+      };
+
       final recordRows = List<Map<String, dynamic>>.from(
         await supabase
             .from(widget.recordsTable)
@@ -295,6 +302,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       : (kind == 'income' ? 'Income' : 'Expense')),
             accountId: accountId,
             accountName: accountNames[accountId] ?? 'Account',
+            accountType: accountTypes[accountId],
             categoryName: categoryName,
             note: description.isEmpty ? null : description,
           ),
@@ -415,6 +423,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     );
 
     if (saved == true && mounted) await _load();
+  }
+
+  // card -> Card, cash -> Cash, mobile_banking -> Mobile Banking
+  String _typeLabel(String? type) {
+    if (type == 'card') return 'Card';
+    if (type == 'mobile_banking') return 'Mobile Banking';
+    return 'Cash';
   }
 
   Future<void> _delete(_Entry entry) async {
@@ -716,7 +731,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   _detailRow('To', entry.toAccountName ?? ''),
                 ] else ...[
                   _detailRow('Account', entry.accountName),
-                  _detailRow('Category', entry.categoryName ?? 'No category'),
+                  _detailRow('Account type', _typeLabel(entry.accountType)),
+                  if (entry.categoryName != null)
+                    _detailRow('Category', entry.categoryName!),
                 ],
                 if ((entry.note ?? '').isNotEmpty && isTransfer)
                   _detailRow('Note', entry.note!),
@@ -1179,7 +1196,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
     final subtitle = isTransfer
         ? '${entry.accountName} → ${entry.toAccountName}'
-        : '${entry.categoryName ?? 'No category'} · ${entry.accountName}';
+        : '${_typeLabel(entry.accountType)} · ${entry.accountName}';
 
     final sign = entry.kind == 'income'
         ? '+'
