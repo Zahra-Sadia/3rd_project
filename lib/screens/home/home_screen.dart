@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../constants/app_colors.dart';
 import '../../utils/app_routes.dart';
 import '../../widgets/app_logo.dart';
+import '../../services/guest_session.dart';
 import '../goals/goals_screen.dart';
 import '../income/income_screen.dart';
 import '../expense/expense_screen.dart';
@@ -23,15 +25,17 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // Black & rose-gold theme (same values as AppColors)
-  static const Color background = Color(0xFF08090D); // AppColors.background
-  static const Color card = Color(0xFF10131A); // AppColors.surface
+  // Colours come straight from AppColors (your app theme).
+  static const Color background = AppColors.background;
+  static const Color card = AppColors.surface;
+  static const Color peach = AppColors.roseGold;
+  static const Color peachLight = AppColors.softPeach;
+  static const Color muted = AppColors.secondaryText;
+
+  // Extra shades the theme does not define (used for cards, borders, +/-)
   static const Color cardLight = Color(0xFF181B22);
-  static const Color peach = Color(0xFFE9A39B); // AppColors.roseGold
-  static const Color peachLight = Color(0xFFF2B8AE); // AppColors.softPeach
-  static const Color roseDeep = Color(0xFFB76E79); // deeper rose-gold
-  static const Color border = Color(0xFF3A3438); // rose-tinted border
-  static const Color muted = Color(0xFFA39A9C);
+  static const Color roseDeep = Color(0xFFB76E79);
+  static const Color border = Color(0xFF3A3438);
   static const Color green = Color(0xFF75D7B0);
   static const Color red = Color(0xFFE58B83);
 
@@ -103,6 +107,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadDashboardData() async {
     await _loadHidePreference();
+
+    // Guests have no data to load.
+    if (GuestSession.isGuest) {
+      if (!mounted) return;
+      setState(() {
+        accounts = [];
+        isLoadingData = false;
+        hasLoadedOnce = true;
+        dataError = null;
+      });
+      return;
+    }
+
     if (mounted) {
       setState(() {
         isLoadingData = true;
@@ -307,6 +324,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openSetBudget() async {
+    if (GuestSession.isGuest) {
+      _requireLogin();
+      return;
+    }
+
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -458,7 +480,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text(
                   'Expense Breakdown',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.primaryText,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -529,7 +551,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(
                           money(total),
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: AppColors.primaryText,
                             fontWeight: FontWeight.bold,
                             fontSize: 16,
                           ),
@@ -587,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: AppColors.primaryText,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -896,6 +918,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String get displayName {
+    if (GuestSession.isGuest) return 'Guest';
+
     final user = Supabase.instance.client.auth.currentUser;
     final metadataName = user?.userMetadata?['full_name']?.toString().trim();
     if (metadataName != null && metadataName.isNotEmpty) return metadataName;
@@ -955,11 +979,27 @@ class _HomeScreenState extends State<HomeScreen> {
     return '$sign${currencySymbols[selectedCurrency] ?? '৳'}$formatted';
   }
 
+  // Goals shows the same bottom bar; a tap there returns the tab number.
+  Future<void> _openGoals() async {
+    final tab = await Navigator.push<int>(
+      context,
+      MaterialPageRoute(builder: (context) => const GoalsScreen()),
+    );
+
+    if (!mounted) return;
+
+    if (tab != null && tab != 0) {
+      await _onNavigationTap(tab);
+    } else {
+      await _loadDashboardData();
+    }
+  }
+
   void _openQuickAction(String action) {
     if (action == 'Set Budget') {
       _openSetBudget();
     } else if (action == 'Goals') {
-      _push(const GoalsScreen());
+      _openGoals();
     } else if (action == 'Loans') {
       _push(const LoansScreen());
     } else if (action == 'History') {
@@ -968,7 +1008,53 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // Opens a screen, then refreshes the dashboard when you come back.
+  // Guests can look around, but saving or viewing personal data needs an account.
+  void _requireLogin() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: cardLight,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Login Required',
+          style: TextStyle(color: AppColors.primaryText),
+        ),
+        content: const Text(
+          'To save and see your money data, please log in or register.',
+          style: TextStyle(color: muted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Not now', style: TextStyle(color: muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: peach,
+              foregroundColor: background,
+            ),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              GuestSession.end();
+              Navigator.pushNamedAndRemoveUntil(
+                context,
+                AppRoutes.welcome,
+                (route) => false,
+              );
+            },
+            child: const Text('Login or Register'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _push(Widget screen) async {
+    if (GuestSession.isGuest) {
+      _requireLogin();
+      return;
+    }
+
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => screen),
@@ -991,11 +1077,14 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: cardLight,
-        title: Text(action, style: const TextStyle(color: Colors.white)),
+        title: Text(
+          action,
+          style: const TextStyle(color: AppColors.primaryText),
+        ),
         content: TextField(
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: AppColors.primaryText),
           decoration: InputDecoration(
             labelText: 'Amount (BDT)',
             labelStyle: const TextStyle(color: muted),
@@ -1046,6 +1135,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (index == 3) {
+      if (GuestSession.isGuest) {
+        _requireLogin();
+        return;
+      }
+
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const TransferScreen()),
@@ -1058,6 +1152,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (index == 1) {
+      if (GuestSession.isGuest) {
+        _requireLogin();
+        return;
+      }
+
       setState(() => selectedIndex = 1);
 
       await Navigator.push(
@@ -1075,6 +1174,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showAddOptions() async {
+    if (GuestSession.isGuest) {
+      _requireLogin();
+      return;
+    }
+
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: cardLight,
@@ -1099,7 +1203,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const Text(
                 'Quick Add',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: AppColors.primaryText,
                   fontSize: 19,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1169,7 +1273,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Text(
                         _capitalized(displayName),
                         style: GoogleFonts.playfairDisplay(
-                          color: const Color(0xFFF5F1EF),
+                          color: AppColors.primaryText,
                           fontSize: 25,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1185,7 +1289,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 14),
                 _balanceCard(),
-                if (dataError != null)
+                if (GuestSession.isGuest)
+                  _guestCard()
+                else if (dataError != null)
                   _errorCard()
                 else if (!isLoadingData && accounts.isEmpty)
                   _firstAccountCard(),
@@ -1232,7 +1338,13 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(width: 8),
         GestureDetector(
-          onTap: () => Navigator.pushNamed(context, AppRoutes.profile),
+          onTap: () {
+            if (GuestSession.isGuest) {
+              _requireLogin();
+              return;
+            }
+            Navigator.pushNamed(context, AppRoutes.profile);
+          },
           child: CircleAvatar(
             radius: 16,
             backgroundColor: const Color(0xFF2A2326),
@@ -1240,7 +1352,10 @@ class _HomeScreenState extends State<HomeScreen> {
               displayName.trim().isNotEmpty
                   ? displayName.trim()[0].toUpperCase()
                   : 'U',
-              style: const TextStyle(color: Colors.white, fontSize: 12),
+              style: const TextStyle(
+                color: AppColors.primaryText,
+                fontSize: 12,
+              ),
             ),
           ),
         ),
@@ -1278,6 +1393,68 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _guestCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: peach.withOpacity(.4)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: peach.withOpacity(.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(Icons.explore_outlined, color: peach, size: 22),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "You're browsing as a guest",
+                  style: TextStyle(
+                    color: AppColors.primaryText,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'Log in or register to save your income, expenses and more.',
+                  style: TextStyle(color: muted, fontSize: 11.5, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            onPressed: _requireLogin,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: peach,
+              foregroundColor: background,
+              minimumSize: const Size(64, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Login',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1354,7 +1531,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(
                   'Add your first account',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.primaryText,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1473,7 +1650,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text(
                   showPlaceholder ? '\u2014' : money(remainingBalance),
                   style: GoogleFonts.dmSans(
-                    color: const Color(0xFFF5F1EF),
+                    color: AppColors.primaryText,
                     fontSize: 23,
                     fontWeight: FontWeight.w700,
                     height: 1.1,
@@ -1899,7 +2076,7 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundDecoration: isToday
             ? BoxDecoration(
                 borderRadius: radius,
-                border: Border.all(color: Colors.white, width: 1.8),
+                border: Border.all(color: AppColors.primaryText, width: 1.8),
               )
             : null,
         child: CustomPaint(
@@ -1928,7 +2105,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (ratio <= 0.34) {
         fill = const Color(0xFF4A3B3C);
-        textColor = const Color(0xFFF5F1EF);
+        textColor = AppColors.primaryText;
       } else if (ratio <= 0.67) {
         fill = const Color(0xFF8A6B66);
         textColor = const Color(0xFFFFFFFF);
@@ -1954,7 +2131,7 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundDecoration: isToday
             ? BoxDecoration(
                 borderRadius: radius,
-                border: Border.all(color: Colors.white, width: 1.8),
+                border: Border.all(color: AppColors.primaryText, width: 1.8),
               )
             : null,
         child: Center(
@@ -2021,7 +2198,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text(
                   'Spending Overview',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.primaryText,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -2276,7 +2453,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Text(
             money(amount),
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.primaryText,
               fontSize: 9,
               fontWeight: FontWeight.w600,
             ),
@@ -2393,7 +2570,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(
               title,
               style: const TextStyle(
-                color: Colors.white,
+                color: AppColors.primaryText,
                 fontWeight: FontWeight.w600,
               ),
             ),

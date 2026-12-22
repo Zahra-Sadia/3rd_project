@@ -1,17 +1,47 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../constants/app_colors.dart';
+import '../../services/guest_session.dart';
 import '../../utils/app_routes.dart';
+import '../../widgets/app_logo.dart';
 
 class MenuScreen extends StatelessWidget {
+  // Writes "Fort Vault" in the same font as AppLogo (Playwrite US Modern).
+  static Widget _brandText(String text, {required TextStyle style}) {
+    const brand = 'Fort Vault';
+    final parts = text.split(brand);
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].isNotEmpty)
+        spans.add(TextSpan(text: parts[i], style: style));
+      if (i < parts.length - 1) {
+        spans.add(
+          TextSpan(
+            text: brand,
+            style: GoogleFonts.playwriteUsModern(
+              color: style.color ?? AppColors.primaryText,
+              fontSize: (style.fontSize ?? 14) + 1,
+              fontWeight: FontWeight.w400,
+              letterSpacing: -0.5,
+            ),
+          ),
+        );
+      }
+    }
+    return Text.rich(TextSpan(children: spans));
+  }
+
   const MenuScreen({super.key});
 
-  static const Color background = Color(0xFF08090D);
-  static const Color cardColor = Color(0xFF211E22);
-  static const Color accent = Color(0xFFE79A91);
-  static const Color textColor = Color(0xFFF5F1F2);
-  static const Color subTextColor = Color(0xFF969196);
-  static const Color borderColor = Color(0xFF3B373C);
+  // Colours come straight from AppColors (your app theme).
+  static const Color background = AppColors.background;
+  static const Color cardColor = AppColors.surface;
+  static const Color accent = AppColors.roseGold;
+  static const Color textColor = AppColors.primaryText;
+  static const Color subTextColor = AppColors.secondaryText;
+  static const Color borderColor = Color(0xFF3A3438);
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +85,14 @@ class MenuScreen extends StatelessWidget {
               title: 'Profile',
               subtitle: 'View and edit your profile',
               onTap: () {
+                if (GuestSession.isGuest) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please log in to view your profile.'),
+                    ),
+                  );
+                  return;
+                }
                 Navigator.pushNamed(context, AppRoutes.profile);
               },
             ),
@@ -91,26 +129,72 @@ class MenuScreen extends StatelessWidget {
               title: 'About Fort Vault',
               subtitle: 'Information about the app',
               onTap: () {
-                showAboutDialog(
+                showDialog<void>(
                   context: context,
-                  applicationName: 'Fort Vault',
-                  applicationVersion: '1.0.0',
-                  applicationLegalese: 'Personal Money Management App',
+                  builder: (dialogContext) => AlertDialog(
+                    backgroundColor: cardColor,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 6),
+                        const AppLogo(fontSize: 32),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Version 1.0.0',
+                          style: TextStyle(color: subTextColor, fontSize: 12),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Personal Money Management App',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: subTextColor, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text(
+                          'Close',
+                          style: TextStyle(color: accent),
+                        ),
+                      ),
+                    ],
+                  ),
                 );
               },
             ),
 
             const SizedBox(height: 12),
 
-            menuItem(
-              context,
-              icon: Icons.logout,
-              title: 'Logout',
-              subtitle: 'Sign out of your account',
-              iconColor: Colors.redAccent,
-              titleColor: Colors.redAccent,
-              onTap: () => _confirmLogout(context),
-            ),
+            if (GuestSession.isGuest)
+              menuItem(
+                context,
+                icon: Icons.login_rounded,
+                title: 'Login or Register',
+                subtitle: 'Create an account to save your data',
+                onTap: () {
+                  GuestSession.end();
+                  Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    AppRoutes.welcome,
+                    (route) => false,
+                  );
+                },
+              )
+            else
+              menuItem(
+                context,
+                icon: Icons.logout,
+                title: 'Logout',
+                subtitle: 'Sign out of your account',
+                iconColor: Colors.redAccent,
+                titleColor: Colors.redAccent,
+                onTap: () => _confirmLogout(context),
+              ),
           ],
         ),
       ),
@@ -147,6 +231,7 @@ class MenuScreen extends StatelessWidget {
 
     try {
       await Supabase.instance.client.auth.signOut();
+      GuestSession.end();
       if (!context.mounted) return;
       Navigator.pushNamedAndRemoveUntil(
         context,
@@ -198,7 +283,7 @@ class MenuScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  _brandText(
                     title,
                     style: TextStyle(
                       color: titleColor,
@@ -209,7 +294,7 @@ class MenuScreen extends StatelessWidget {
 
                   const SizedBox(height: 4),
 
-                  Text(
+                  _brandText(
                     subtitle,
                     style: const TextStyle(color: subTextColor, fontSize: 12),
                   ),

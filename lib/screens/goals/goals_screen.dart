@@ -1678,69 +1678,77 @@ class _GoalsScreenState extends State<GoalsScreen> {
     );
   }
 
+  // Same bottom bar as Home. Tapping a tab goes back to Home and Home opens it.
   Widget _bottomNavigation() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: _panel,
-        border: Border(top: BorderSide(color: Colors.white.withOpacity(.06))),
+      padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
+      decoration: const BoxDecoration(
+        color: Color(0xFF0B0A0D),
+        border: Border(top: BorderSide(color: Color(0xB33A3438))),
       ),
       child: SafeArea(
         top: false,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _navItem(Icons.home_outlined, 'Home', () {
-              Navigator.maybePop(context);
-            }),
-            _navItem(Icons.bar_chart_outlined, 'Stats', () {
-              _message('Connect your Statistics screen here.');
-            }),
+            _navItem(Icons.home_outlined, 'Home', 0),
+            _navItem(Icons.bar_chart_rounded, 'Statistics', 1),
             GestureDetector(
-              onTap: () => _showAddGoalDialog(),
+              onTap: () => Navigator.pop(context, 2),
               child: Container(
-                width: 47,
-                height: 47,
-                decoration: const BoxDecoration(
-                  color: _peach,
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AppColors.softPeach,
+                      AppColors.roseGold,
+                      Color(0xFFB76E79),
+                    ],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.roseGold.withOpacity(.35),
+                      blurRadius: 14,
+                      spreadRadius: 1,
+                    ),
+                  ],
                 ),
                 child: const Icon(
                   Icons.add,
-                  color: Color(0xFF2C2023),
-                  size: 26,
+                  color: AppColors.background,
+                  size: 28,
                 ),
               ),
             ),
-            _navItem(Icons.track_changes_outlined, 'Goals', () {}),
-            _navItem(Icons.tune, 'Settings', () {
-              _message('Connect your Settings screen here.');
-            }),
+            _navItem(Icons.swap_horiz_rounded, 'Transaction', 3),
+            _navItem(Icons.grid_view_rounded, 'More', 4),
           ],
         ),
       ),
     );
   }
 
-  Widget _navItem(IconData icon, String label, VoidCallback onTap) {
-    final selected = label == 'Goals';
-
+  Widget _navItem(IconData icon, String label, int index) {
     return GestureDetector(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      onTap: () => Navigator.pop(context, index),
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 58,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 21, color: selected ? _peach : Colors.white60),
+            Icon(icon, size: 19, color: const Color(0xFF8E8588)),
             const SizedBox(height: 3),
             Text(
               label,
-              style: TextStyle(
-                color: selected ? _peach : Colors.white60,
-                fontSize: 11,
-              ),
+              style: const TextStyle(color: Color(0xFF8E8588), fontSize: 8.5),
             ),
+            const SizedBox(height: 3),
+            const SizedBox(width: 22, height: 2),
           ],
         ),
       ),

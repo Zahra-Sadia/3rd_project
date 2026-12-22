@@ -1,13 +1,41 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import '../../constants/app_colors.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/glass_card.dart';
+import '../../services/guest_session.dart';
+import '../../utils/app_routes.dart';
 
 import 'login_screen.dart';
 import 'register_screen.dart';
 
 class WelcomeScreen extends StatelessWidget {
+  // Writes "Fort Vault" in the same font as AppLogo (Playwrite US Modern).
+  static Widget _brandText(String text, {required TextStyle style}) {
+    const brand = 'Fort Vault';
+    final parts = text.split(brand);
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].isNotEmpty)
+        spans.add(TextSpan(text: parts[i], style: style));
+      if (i < parts.length - 1) {
+        spans.add(
+          TextSpan(
+            text: brand,
+            style: GoogleFonts.playwriteUsModern(
+              color: style.color ?? AppColors.primaryText,
+              fontSize: (style.fontSize ?? 14) + 1,
+              fontWeight: FontWeight.w400,
+              letterSpacing: -0.5,
+            ),
+          ),
+        );
+      }
+    }
+    return Text.rich(TextSpan(children: spans));
+  }
+
   const WelcomeScreen({super.key});
 
   @override
@@ -17,9 +45,7 @@ class WelcomeScreen extends StatelessWidget {
       body: SafeArea(
         child: Stack(
           children: [
-            // -----------------------------------------
             // TOP DECORATIVE GLOW
-            // -----------------------------------------
             Positioned(
               top: -130,
               right: -100,
@@ -40,9 +66,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
             ),
 
-            // -----------------------------------------
             // BOTTOM DECORATIVE GLOW
-            // -----------------------------------------
             Positioned(
               bottom: -160,
               left: -120,
@@ -63,9 +87,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
             ),
 
-            // -----------------------------------------
             // MAIN CONTENT
-            // -----------------------------------------
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: Column(
@@ -77,7 +99,7 @@ class WelcomeScreen extends StatelessWidget {
 
                   const SizedBox(height: 14),
 
-                  // SMALL ROSE-GOLD LINE
+                  // ROSE-GOLD LINE
                   Container(
                     width: 42,
                     height: 1.5,
@@ -102,9 +124,7 @@ class WelcomeScreen extends StatelessWidget {
 
                   const Spacer(),
 
-                  // -----------------------------------
                   // SECTION TITLE
-                  // -----------------------------------
                   const Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
@@ -120,30 +140,34 @@ class WelcomeScreen extends StatelessWidget {
 
                   const SizedBox(height: 18),
 
-                  // -----------------------------------
-                  // GUEST
-                  // -----------------------------------
+                  // GUEST MODE
                   _buildOption(
                     context: context,
                     icon: Icons.explore_outlined,
                     title: 'Continue as Guest',
                     subtitle: 'Explore opportunities freely',
                     onTap: () {
-                      // Guest flow will be connected later.
+                      GuestSession.start();
+
+                      Navigator.pushNamedAndRemoveUntil(
+                        context,
+                        AppRoutes.home,
+                        (route) => false,
+                      );
                     },
                   ),
 
                   const SizedBox(height: 12),
 
-                  // -----------------------------------
                   // CREATE ACCOUNT
-                  // -----------------------------------
                   _buildOption(
                     context: context,
                     icon: Icons.person_add_outlined,
                     title: 'Create Account',
                     subtitle: 'Personalize your experience',
                     onTap: () {
+                      GuestSession.end();
+
                       Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -155,15 +179,15 @@ class WelcomeScreen extends StatelessWidget {
 
                   const SizedBox(height: 12),
 
-                  // -----------------------------------
                   // LOGIN
-                  // -----------------------------------
                   _buildOption(
                     context: context,
                     icon: Icons.login_rounded,
                     title: 'Login',
-                    subtitle: 'Welcome back to AspireX',
+                    subtitle: 'Welcome back to Fort Vault',
                     onTap: () {
+                      GuestSession.end();
+
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -173,9 +197,7 @@ class WelcomeScreen extends StatelessWidget {
 
                   const Spacer(flex: 2),
 
-                  // -----------------------------------
                   // TERMS
-                  // -----------------------------------
                   const Text(
                     'By continuing, you agree to our',
                     style: TextStyle(color: AppColors.mutedText, fontSize: 10),
@@ -198,10 +220,7 @@ class WelcomeScreen extends StatelessWidget {
     );
   }
 
-  // ==================================================
   // OPTION CARD
-  // ==================================================
-
   Widget _buildOption({
     required BuildContext context,
     required IconData icon,
@@ -213,15 +232,10 @@ class WelcomeScreen extends StatelessWidget {
       onTap: onTap,
       child: GlassCard(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-
-        // GlassCard expects a double
         borderRadius: 18,
-
         child: Row(
           children: [
-            // -----------------------------------------
             // ICON
-            // -----------------------------------------
             Container(
               width: 44,
               height: 44,
@@ -235,9 +249,7 @@ class WelcomeScreen extends StatelessWidget {
 
             const SizedBox(width: 15),
 
-            // -----------------------------------------
             // TEXT
-            // -----------------------------------------
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,7 +265,7 @@ class WelcomeScreen extends StatelessWidget {
 
                   const SizedBox(height: 4),
 
-                  Text(
+                  _brandText(
                     subtitle,
                     style: const TextStyle(
                       color: AppColors.mutedText,
@@ -264,9 +276,7 @@ class WelcomeScreen extends StatelessWidget {
               ),
             ),
 
-            // -----------------------------------------
             // ARROW
-            // -----------------------------------------
             const Icon(
               Icons.arrow_forward_ios_rounded,
               color: AppColors.secondaryText,
