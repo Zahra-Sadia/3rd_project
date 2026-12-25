@@ -419,7 +419,6 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     );
 
     final name = nameController.text.trim();
-    nameController.dispose();
 
     if (created != true) {
       setState(() {}); // put the dropdown back on a real account

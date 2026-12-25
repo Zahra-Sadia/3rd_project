@@ -1116,7 +1116,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
-    controller.dispose();
   }
 
   Future<void> _onNavigationTap(int index) async {
@@ -1316,16 +1315,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _topBar() {
     return Row(
       children: [
-        Container(
-          width: 36,
-          height: 40,
-          decoration: BoxDecoration(
-            border: Border.all(color: peach, width: 1.5),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: const Center(
-            child: Icon(Icons.shield_outlined, color: peach, size: 25),
-          ),
+        // Fort Vault emblem: a shield with a vault dial and keyhole (drawn in code).
+        const SizedBox(
+          width: 38,
+          height: 42,
+          child: CustomPaint(painter: _EmblemPainter()),
         ),
         const SizedBox(width: 9),
         Expanded(child: const AppLogo(fontSize: 22, showTagline: false)),
@@ -2724,6 +2718,90 @@ class _DashedBorderPainter extends CustomPainter {
         distance += 6;
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// Fort Vault emblem: rose-gold shield, vault dial and keyhole.
+class _EmblemPainter extends CustomPainter {
+  const _EmblemPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Shield outline
+    final shield = Path()
+      ..moveTo(w * .5, h * .03)
+      ..lineTo(w * .94, h * .17)
+      ..lineTo(w * .94, h * .52)
+      ..quadraticBezierTo(w * .94, h * .84, w * .5, h * .97)
+      ..quadraticBezierTo(w * .06, h * .84, w * .06, h * .52)
+      ..lineTo(w * .06, h * .17)
+      ..close();
+
+    final rect = Offset.zero & size;
+    final gold = const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFFF2B8AE), Color(0xFFE9A39B), Color(0xFFB76E79)],
+    ).createShader(rect);
+
+    // Soft fill
+    canvas.drawPath(
+      shield,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..color = const Color(0xFFE9A39B).withOpacity(.10),
+    );
+
+    // Border
+    canvas.drawPath(
+      shield,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeJoin = StrokeJoin.round
+        ..shader = gold,
+    );
+
+    // Vault dial
+    final center = Offset(w * .5, h * .47);
+    final r = w * .26;
+
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..shader = gold;
+
+    canvas.drawCircle(center, r, line);
+
+    // Dial ticks
+    for (var i = 0; i < 8; i++) {
+      final a = i * math.pi / 4;
+      canvas.drawLine(
+        center + Offset(math.cos(a), math.sin(a)) * (r * .72),
+        center + Offset(math.cos(a), math.sin(a)) * (r * .95),
+        line,
+      );
+    }
+
+    // Keyhole
+    final fill = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = gold;
+    canvas.drawCircle(center.translate(0, -r * .12), r * .22, fill);
+    final stem = Path()
+      ..moveTo(center.dx - r * .10, center.dy)
+      ..lineTo(center.dx + r * .10, center.dy)
+      ..lineTo(center.dx + r * .17, center.dy + r * .42)
+      ..lineTo(center.dx - r * .17, center.dy + r * .42)
+      ..close();
+    canvas.drawPath(stem, fill);
   }
 
   @override

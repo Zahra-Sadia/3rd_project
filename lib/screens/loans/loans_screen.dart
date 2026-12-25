@@ -407,10 +407,6 @@ class _LoansScreenState extends State<LoansScreen> {
         },
       ),
     );
-
-    nameC.dispose();
-    amountC.dispose();
-    noteC.dispose();
   }
 
   Widget _choice(String label, bool selected, Color color, VoidCallback onTap) {
@@ -789,8 +785,6 @@ class _LoansScreenState extends State<LoansScreen> {
 
     final amount = double.tryParse(amountC.text.trim());
     final note = noteC.text.trim();
-    amountC.dispose();
-    noteC.dispose();
 
     if (ok != true) return;
     if (amount == null || amount <= 0) {

@@ -487,13 +487,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
           ],
         ),
       ),
-    ).then((_) {
-      nameController.dispose();
-      categoryController.dispose();
-      targetController.dispose();
-      savedController.dispose();
-      monthlyController.dispose();
-    });
+    );
   }
 
   InputDecoration _inputDecoration(String hint) {
@@ -605,10 +599,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
           ],
         ),
       ),
-    ).then((_) {
-      amountController.dispose();
-      noteController.dispose();
-    });
+    );
   }
 
   @override

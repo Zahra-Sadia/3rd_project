@@ -223,7 +223,6 @@ Future<bool> showCategoryDialog(
     ),
   );
 
-  nameController.dispose();
   return saved == true;
 }
 

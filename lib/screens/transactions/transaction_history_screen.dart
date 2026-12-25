@@ -640,9 +640,6 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         );
       },
     );
-
-    amountController.dispose();
-    descriptionController.dispose();
   }
 
   Future<void> _showDetails(_Entry entry) async {
