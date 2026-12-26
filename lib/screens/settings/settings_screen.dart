@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -5,6 +6,8 @@ import '../../constants/app_colors.dart';
 import '../../theme/app_settings.dart';
 import 'settings_widgets.dart';
 import 'settings_dialogs.dart';
+import '../../services/backup_services.dart';
+import '../../services/notification_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -19,6 +22,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String selectedLanguage = 'English';
 
   bool hideBalances = false;
+  bool billReminders = true;
+  bool backingUp = false;
+  DateTime? lastBackup;
 
   @override
   void initState() {
@@ -36,7 +42,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
       selectedLanguage =
           prefs.getString('settings_language') ?? selectedLanguage;
       hideBalances = prefs.getBool('settings_hide_balances') ?? hideBalances;
+      billReminders = prefs.getBool('settings_bill_reminders') ?? billReminders;
     });
+
+    final last = await BackupService.lastBackupAt();
+    if (!mounted) return;
+    setState(() => lastBackup = last);
+  }
+
+  String _backupSubtitle() {
+    if (backingUp) return 'Backing up...';
+    final t = lastBackup;
+    if (t == null) return 'Save a copy of your records';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return 'Last backup: ${two(t.day)}/${two(t.month)}/${t.year} '
+        '${two(t.hour)}:${two(t.minute)}';
+  }
+
+  Future<void> _toggleBillReminders(bool value) async {
+    setState(() => billReminders = value);
+    _savePreference('settings_bill_reminders', value);
+
+    if (kIsWeb) {
+      showMessage(context, 'Reminders work on the Android app only.');
+      return;
+    }
+
+    if (value) {
+      final allowed = await NotificationService.requestPermission();
+      if (!mounted) return;
+      showMessage(
+        context,
+        allowed
+            ? 'Bill reminders are on. Open Bills & Reminders to set them up.'
+            : 'Please allow notifications in your phone settings.',
+      );
+    } else {
+      await NotificationService.cancelAllBillReminders();
+      if (!mounted) return;
+      showMessage(context, 'Bill reminders are off.');
+    }
+  }
+
+  Future<void> _backupNow() async {
+    if (backingUp) return;
+    setState(() => backingUp = true);
+
+    try {
+      await BackupService.createBackup();
+      final last = await BackupService.lastBackupAt();
+      if (!mounted) return;
+      setState(() => lastBackup = last);
+      showMessage(context, 'Backup saved successfully.');
+    } catch (e) {
+      debugPrint('Backup error: $e');
+      if (!mounted) return;
+      showMessage(
+        context,
+        e.toString().contains('login')
+            ? 'Please log in to back up your data.'
+            : 'Backup failed. Please try again.',
+      );
+    } finally {
+      if (mounted) setState(() => backingUp = false);
+    }
   }
 
   Future<void> _savePreference(String key, Object value) async {
@@ -130,11 +199,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               settingsItem(
                 icon: Icons.palette_outlined,
                 title: 'Theme',
-                subtitle: 'Fort Vault Dark Theme',
+                subtitle: 'Dark with rose gold',
                 onTap: () {
                   showMessage(
                     context,
-                    'Fort Vault uses its signature dark and peach theme.',
+                    'The app uses its signature dark and rose-gold theme.',
                   );
                 },
               ),
@@ -230,6 +299,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
 
           const SizedBox(height: 20),
+
+          // REMINDERS & BACKUP
+          sectionTitle('Reminders & Backup'),
+          cardContainer(
+            children: [
+              switchItem(
+                icon: Icons.notifications_active_outlined,
+                title: 'Bill reminders',
+                subtitle: 'Alert me before a bill is due',
+                value: billReminders,
+                onChanged: _toggleBillReminders,
+              ),
+              cardDivider(),
+              settingsItem(
+                icon: Icons.cloud_upload_outlined,
+                title: 'Back up my data',
+                subtitle: _backupSubtitle(),
+                onTap: _backupNow,
+              ),
+            ],
+          ),
 
           const SizedBox(height: 28),
 

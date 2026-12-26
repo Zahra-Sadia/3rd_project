@@ -192,11 +192,9 @@ void showChangePinDialog(BuildContext context) {
         ),
       ],
     ),
-  ).then((_) {
-    oldPinController.dispose();
-    newPinController.dispose();
-    confirmPinController.dispose();
-  });
+  );
+  // The PIN boxes are not disposed by hand: the dialog is still fading out
+  // when it closes, and disposing them now causes a red error screen.
 }
 
 Widget _pinField(TextEditingController controller, String label) {

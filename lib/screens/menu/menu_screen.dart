@@ -6,6 +6,8 @@ import '../../constants/app_colors.dart';
 import '../../services/guest_session.dart';
 import '../../utils/app_routes.dart';
 import '../../widgets/app_logo.dart';
+import '../bills/bill_reminder_screen.dart';
+import '../support/support_center_screen.dart';
 
 class MenuScreen extends StatelessWidget {
   // Writes "Fort Vault" in the same font as AppLogo (Playwrite US Modern).
@@ -109,6 +111,29 @@ class MenuScreen extends StatelessWidget {
               },
             ),
 
+            const SizedBox(height: 12),
+            //bills
+            menuItem(
+              context,
+              icon: Icons.receipt_long_outlined,
+              title: 'Bills & Reminders',
+              subtitle: 'Track bills and get due-date alerts',
+              onTap: () {
+                if (GuestSession.isGuest) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please log in to manage your bills.'),
+                    ),
+                  );
+                  return;
+                }
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const BillReminderScreen()),
+                );
+              },
+            ),
+
             const SizedBox(height: 28),
 
             // Other section
@@ -119,6 +144,23 @@ class MenuScreen extends StatelessWidget {
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
               ),
+            ),
+
+            const SizedBox(height: 12),
+
+            menuItem(
+              context,
+              icon: Icons.support_agent_outlined,
+              title: 'Help & Support',
+              subtitle: 'FAQ, report a problem, send feedback',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const SupportCenterScreen(),
+                  ),
+                );
+              },
             ),
 
             const SizedBox(height: 12),
