@@ -24,15 +24,27 @@ const List<IconData> categoryIcons = [
   Icons.sell_outlined,
 ];
 
+// Same colours as the Goals screen: peach, mint, blue, purple, pink, orange.
 const List<Color> categoryColors = [
-  Color(0xFFE9A39B),
-  Color(0xFF75D7B0),
-  Color(0xFFF2B8AE),
-  Color(0xFFB76E79),
-  Color(0xFFD9C3C0),
-  Color(0xFF9FB8E8),
-  Color(0xFFE8D28F),
+  Color(0xFFE8B8A9),
+  Color(0xFF39DDA7),
+  Color(0xFF47C8E8),
+  Color(0xFFA77BFF),
+  Color(0xFFF16DAF),
+  Color(0xFFFF895D),
 ];
+
+// The old, softer colours. Categories saved with them are shown in the
+// matching new colour, so nothing has to be edited by hand.
+const Map<int, int> _oldToNewColor = {
+  0xFFE9A39B: 0xFFE8B8A9, // rose  -> peach
+  0xFF75D7B0: 0xFF39DDA7, // mint  -> mint
+  0xFFF2B8AE: 0xFFF16DAF, // light rose -> pink
+  0xFFB76E79: 0xFFFF895D, // deep rose  -> orange
+  0xFFD9C3C0: 0xFFA77BFF, // beige -> purple
+  0xFF9FB8E8: 0xFF47C8E8, // blue  -> blue
+  0xFFE8D28F: 0xFFFF895D, // gold  -> orange
+};
 
 IconData categoryIconFor(dynamic code) {
   if (code is num) {
@@ -44,7 +56,10 @@ IconData categoryIconFor(dynamic code) {
 }
 
 Color categoryColorFor(dynamic value) {
-  if (value is num) return Color(value.toInt());
+  if (value is num) {
+    final code = value.toInt();
+    return Color(_oldToNewColor[code] ?? code);
+  }
   return categoryColors.first;
 }
 
@@ -81,7 +96,9 @@ Future<bool> showCategoryDialog(
   var colorIndex = existing == null
       ? 0
       : categoryColors
-            .indexWhere((c) => c.value == (existing['color'] as num?)?.toInt())
+            .indexWhere(
+              (c) => c.value == categoryColorFor(existing['color']).value,
+            )
             .clamp(0, categoryColors.length - 1);
 
   final saved = await showDialog<bool>(

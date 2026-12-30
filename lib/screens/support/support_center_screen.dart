@@ -258,9 +258,7 @@ class _SupportFormScreenState extends State<SupportFormScreen> {
                 TextFormField(
                   controller: _titleController,
                   style: const TextStyle(color: AppColors.primaryText),
-                  decoration: _inputDecoration(
-                    'e.g. Bill reminder not working',
-                  ),
+                  decoration: _inputDecoration('e.g. Balance is not updating'),
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
                       return 'Please enter a problem title';
@@ -391,11 +389,6 @@ class HelpFaqScreen extends StatelessWidget {
         'q': 'How can I add income or expenses?',
         'a':
             'Tap the + button at the bottom of the Home screen, choose Add Income or Add Expense, enter the amount and details, then save.',
-      },
-      {
-        'q': 'How do Bill Reminders work?',
-        'a':
-            'Open More > Bills & Reminders and add your bills. Turn on Bill reminders in Settings and allow notifications on your Android phone. You get a reminder the day before and on the due date at 9:00 AM.',
       },
       {
         'q': 'How can I manage my budget?',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../constants/app_colors.dart';
@@ -52,6 +53,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
     passwordController.dispose();
     confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  // Writes "Fort Vault" in the same font as AppLogo (Playwrite US Modern).
+  Widget _brandText(String text, {required TextStyle style}) {
+    const brand = 'Fort Vault';
+    final parts = text.split(brand);
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].isNotEmpty) {
+        spans.add(TextSpan(text: parts[i], style: style));
+      }
+      if (i < parts.length - 1) {
+        spans.add(
+          TextSpan(
+            text: brand,
+            style: GoogleFonts.playwriteUsModern(
+              color: style.color ?? AppColors.primaryText,
+              fontSize: (style.fontSize ?? 14) + 1,
+              fontWeight: FontWeight.w400,
+              letterSpacing: -0.5,
+            ),
+          ),
+        );
+      }
+    }
+    return Text.rich(TextSpan(children: spans), textAlign: TextAlign.center);
   }
 
   // Show snackbar
@@ -229,10 +256,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
               children: [
                 const SizedBox(height: 15),
 
-                // App logo
-                const AppLogo(fontSize: 65, showTagline: true),
+                // App logo (same as Login page)
+                const AppLogo(fontSize: 48),
 
-                const SizedBox(height: 30),
+                const SizedBox(height: 24),
 
                 const Text(
                   'Create Account',
@@ -245,10 +272,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                 const SizedBox(height: 8),
 
-                const Text(
+                _brandText(
                   'Start managing your money with Fort Vault.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     color: AppColors.secondaryText,
                     fontSize: 13,
                   ),

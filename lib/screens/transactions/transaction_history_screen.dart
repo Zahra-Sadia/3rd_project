@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'transfer_screen.dart';
+import '../../widgets/bottom_navigation.dart';
 
 /// All income, expenses and transfers for a month, grouped by day.
 /// Search, filter, edit and delete.
@@ -416,15 +416,6 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   // ---------- actions ----------
 
-  Future<void> _openTransfer() async {
-    final saved = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (context) => const TransferScreen()),
-    );
-
-    if (saved == true && mounted) await _load();
-  }
-
   // card -> Card, cash -> Cash, mobile_banking -> Mobile Banking
   String _typeLabel(String? type) {
     if (type == 'card') return 'Card';
@@ -825,6 +816,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         .fold<double>(0, (sum, e) => sum + e.amount);
 
     return Scaffold(
+      bottomNavigationBar: const BottomNavigation(currentIndex: -1),
       backgroundColor: background,
       appBar: AppBar(
         backgroundColor: background,
@@ -832,7 +824,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         title: const Text(
-          'Transactions',
+          'History',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 21),
         ),
         actions: [
@@ -842,16 +834,6 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             icon: const Icon(Icons.refresh, color: peach),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: peach,
-        foregroundColor: background,
-        onPressed: _openTransfer,
-        icon: const Icon(Icons.swap_horiz),
-        label: const Text(
-          'Transfer',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
       ),
       body: isLoading
           ? const Center(child: CircularProgressIndicator(color: peach))
@@ -887,7 +869,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
               backgroundColor: card,
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 90),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 children: [
                   _searchField(),
                   const SizedBox(height: 12),
@@ -917,7 +899,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     return TextField(
       controller: searchController,
       style: const TextStyle(color: Colors.white, fontSize: 14),
-      decoration: _decoration('Search transactions').copyWith(
+      decoration: _decoration('Search').copyWith(
         prefixIcon: const Icon(Icons.search, color: muted, size: 20),
         suffixIcon: searchController.text.isEmpty
             ? null

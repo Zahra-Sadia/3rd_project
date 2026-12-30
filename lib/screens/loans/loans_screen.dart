@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/bottom_navigation.dart';
 
 /// Loans & Ledger: money you lent (receivable) and money you borrowed
 /// (payable), with repayments. Loans are not income or expense.
@@ -86,12 +87,6 @@ class _LoansScreenState extends State<LoansScreen> {
   double _remaining(Map<String, dynamic> l) =>
       (_n(l['amount']) - _n(l['paid_amount'])).clamp(0, double.infinity);
 
-  String _partyLabel(String? t) {
-    if (t == 'shop') return 'Shop';
-    if (t == 'bank') return 'Bank';
-    return 'Others';
-  }
-
   String _errorText(Object e) {
     if (e is PostgrestException) return e.message;
     return e.toString().replaceFirst('Exception: ', '');
@@ -168,10 +163,13 @@ class _LoansScreenState extends State<LoansScreen> {
     final noteC = TextEditingController();
 
     var direction = 'lent';
-    var partyType = 'person';
+    const partyType = 'person'; // kept for the database, not asked anymore
     var loanDate = DateTime.now();
     DateTime? dueDate;
-    String accountId = 'none';
+    // An account is always needed now: start with the first one.
+    String accountId = accounts.isNotEmpty
+        ? accounts.first['id'].toString()
+        : '';
     var saving = false;
 
     await showModalBottomSheet<void>(
@@ -198,11 +196,15 @@ class _LoansScreenState extends State<LoansScreen> {
           Future<void> save() async {
             final amount = double.tryParse(amountC.text.trim());
             if (nameC.text.trim().isEmpty) {
-              _message('Enter a name or shop.');
+              _message('Enter a name.');
               return;
             }
             if (amount == null || amount <= 0) {
               _message('Enter a valid amount.');
+              return;
+            }
+            if (accountId.isEmpty) {
+              _message('Please create an account first, then add the entry.');
               return;
             }
 
@@ -220,7 +222,7 @@ class _LoansScreenState extends State<LoansScreen> {
                       : noteC.text.trim(),
                   'p_loan_date': _key(loanDate),
                   'p_due_date': dueDate == null ? null : _key(dueDate!),
-                  'p_account_id': accountId == 'none' ? null : accountId,
+                  'p_account_id': accountId,
                 },
               );
               if (sheetContext.mounted) Navigator.pop(sheetContext);
@@ -278,35 +280,7 @@ class _LoansScreenState extends State<LoansScreen> {
                   TextField(
                     controller: nameC,
                     style: const TextStyle(color: Colors.white),
-                    decoration: _decoration('Name or shop'),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      for (final t in const [
-                        ['person', 'Others'],
-                        ['shop', 'Shop'],
-                        ['bank', 'Bank'],
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(t[1]),
-                            selected: partyType == t[0],
-                            onSelected: (_) => setSheet(() => partyType = t[0]),
-                            labelStyle: TextStyle(
-                              color: partyType == t[0]
-                                  ? background
-                                  : Colors.white,
-                              fontSize: 12.5,
-                            ),
-                            backgroundColor: card,
-                            selectedColor: peach,
-                            showCheckmark: false,
-                            side: const BorderSide(color: border),
-                          ),
-                        ),
-                    ],
+                    decoration: _decoration('Name'),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -341,20 +315,14 @@ class _LoansScreenState extends State<LoansScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    value: accountId,
+                    value: accountId.isEmpty ? null : accountId,
                     isExpanded: true,
                     dropdownColor: cardLight,
                     style: const TextStyle(color: Colors.white),
                     decoration: _decoration(
-                      direction == 'lent'
-                          ? 'Paid from (optional)'
-                          : 'Received into (optional)',
+                      direction == 'lent' ? 'Paid from' : 'Received into',
                     ),
                     items: [
-                      const DropdownMenuItem(
-                        value: 'none',
-                        child: Text("Don't change my balances"),
-                      ),
                       for (final a in accounts)
                         DropdownMenuItem(
                           value: a['id'].toString(),
@@ -364,7 +332,8 @@ class _LoansScreenState extends State<LoansScreen> {
                           ),
                         ),
                     ],
-                    onChanged: (v) => setSheet(() => accountId = v ?? 'none'),
+                    onChanged: (v) =>
+                        setSheet(() => accountId = v ?? accountId),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -535,7 +504,7 @@ class _LoansScreenState extends State<LoansScreen> {
                   ],
                 ),
                 Text(
-                  '${lent ? 'Lent' : 'Borrowed'} · ${_partyLabel(loan['party_type']?.toString())}'
+                  '${lent ? 'Lent' : 'Borrowed'}'
                   ' · ${_prettyDate(loan['loan_date'].toString())}',
                   style: TextStyle(color: color, fontSize: 12.5),
                 ),
@@ -686,16 +655,14 @@ class _LoansScreenState extends State<LoansScreen> {
 
   Future<void> _recordPayment(Map<String, dynamic> loan) async {
     final remaining = _remaining(loan);
-    final amountC = TextEditingController(
-      text: remaining == remaining.roundToDouble()
-          ? remaining.toStringAsFixed(0)
-          : remaining.toStringAsFixed(2),
-    );
+    // Left empty on purpose: the user types the amount themselves.
+    final amountC = TextEditingController();
     final noteC = TextEditingController();
     var date = DateTime.now();
-    var accountId = loan['account_id']?.toString() ?? 'none';
+    var accountId = loan['account_id']?.toString() ?? '';
     if (!accounts.any((a) => a['id'].toString() == accountId)) {
-      accountId = 'none';
+      // The loan has no (or a deleted) account: use the first one.
+      accountId = accounts.isNotEmpty ? accounts.first['id'].toString() : '';
     }
 
     final lent = loan['direction'] == 'lent';
@@ -719,22 +686,19 @@ class _LoansScreenState extends State<LoansScreen> {
                     decimal: true,
                   ),
                   style: const TextStyle(color: Colors.white),
-                  decoration: _decoration('Amount (৳)'),
+                  decoration: _decoration('Amount (৳)').copyWith(
+                    helperText: 'Remaining: ${_money(remaining)}',
+                    helperStyle: const TextStyle(color: muted, fontSize: 11.5),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: accountId,
+                  value: accountId.isEmpty ? null : accountId,
                   isExpanded: true,
                   dropdownColor: cardLight,
                   style: const TextStyle(color: Colors.white),
-                  decoration: _decoration(
-                    lent ? 'Received into (optional)' : 'Paid from (optional)',
-                  ),
+                  decoration: _decoration(lent ? 'Received into' : 'Paid from'),
                   items: [
-                    const DropdownMenuItem(
-                      value: 'none',
-                      child: Text("Don't change my balances"),
-                    ),
                     for (final a in accounts)
                       DropdownMenuItem(
                         value: a['id'].toString(),
@@ -744,7 +708,7 @@ class _LoansScreenState extends State<LoansScreen> {
                         ),
                       ),
                   ],
-                  onChanged: (v) => setDialog(() => accountId = v ?? 'none'),
+                  onChanged: (v) => setDialog(() => accountId = v ?? accountId),
                 ),
                 const SizedBox(height: 12),
                 _dateButton('Date', _prettyDate(_key(date)), () async {
@@ -791,6 +755,10 @@ class _LoansScreenState extends State<LoansScreen> {
       _message('Enter a valid amount.');
       return;
     }
+    if (accountId.isEmpty) {
+      _message('Please create an account first.');
+      return;
+    }
 
     try {
       await supabase.rpc(
@@ -798,7 +766,7 @@ class _LoansScreenState extends State<LoansScreen> {
         params: {
           'p_loan_id': loan['id'],
           'p_amount': amount,
-          'p_account_id': accountId == 'none' ? null : accountId,
+          'p_account_id': accountId,
           'p_payment_date': _key(date),
           'p_note': note.isEmpty ? null : note,
         },
@@ -865,6 +833,7 @@ class _LoansScreenState extends State<LoansScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const BottomNavigation(currentIndex: -1),
       backgroundColor: background,
       appBar: AppBar(
         backgroundColor: background,
@@ -961,7 +930,7 @@ class _LoansScreenState extends State<LoansScreen> {
                     controller: searchController,
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
-                      hintText: 'Search by name or shop...',
+                      hintText: 'Search by name...',
                       hintStyle: const TextStyle(color: muted, fontSize: 13.5),
                       prefixIcon: const Icon(Icons.search, color: muted),
                       filled: true,
@@ -1159,11 +1128,6 @@ class _LoansScreenState extends State<LoansScreen> {
                                 color: color,
                                 fontWeight: FontWeight.w600,
                               ),
-                            ),
-                            TextSpan(
-                              text:
-                                  ' · ${_partyLabel(l['party_type']?.toString())}',
-                              style: const TextStyle(color: muted),
                             ),
                           ],
                         ),

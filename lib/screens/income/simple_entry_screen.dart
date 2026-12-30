@@ -48,7 +48,6 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
   String? selectedAccountId;
   String? selectedCategoryId;
   DateTime selectedDate = DateTime.now();
-  DateTime viewMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
 
   bool isLoading = true;
   bool isSaving = false;
@@ -87,30 +86,12 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     return '৳$whole${parts.length > 1 ? '.${parts[1]}' : ''}';
   }
 
-  String _monthName(DateTime d) {
-    const names = [
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
-    ];
-    return '${names[d.month - 1]} ${d.year}';
-  }
-
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  double get monthTotal => records.fold<double>(
+  double get todayTotal => records.fold<double>(
     0,
     (sum, r) => sum + ((r['amount'] as num?)?.toDouble() ?? 0),
   );
@@ -247,8 +228,8 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       final user = supabase.auth.currentUser;
       if (user == null) return;
 
-      final first = DateTime(viewMonth.year, viewMonth.month, 1);
-      final last = DateTime(viewMonth.year, viewMonth.month + 1, 0);
+      // Only today's records are listed here; the full record is in History.
+      final today = _key(DateTime.now());
 
       final rows = await supabase
           .from(recordsTable)
@@ -257,8 +238,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
           )
           .eq('user_id', user.id)
           .eq('record_type', recordType)
-          .gte('record_date', _key(first))
-          .lte('record_date', _key(last))
+          .eq('record_date', today)
           .order('record_date', ascending: false)
           .order('created_at', ascending: false);
 
@@ -266,12 +246,6 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     } catch (e) {
       _message('Could not load your records.');
     }
-  }
-
-  Future<void> _changeMonth(int step) async {
-    viewMonth = DateTime(viewMonth.year, viewMonth.month + step, 1);
-    await _loadRecords();
-    if (mounted) setState(() {});
   }
 
   // ---------- saving ----------
@@ -308,12 +282,17 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       amountController.clear();
       noteController.clear();
 
-      // show the month that was just saved into
-      viewMonth = DateTime(selectedDate.year, selectedDate.month, 1);
-
       await _loadAccounts();
       await _loadRecords();
-      _message(widget.isIncome ? 'Income added.' : 'Expense added.');
+      final t = DateTime.now();
+      final isToday =
+          selectedDate.year == t.year &&
+          selectedDate.month == t.month &&
+          selectedDate.day == t.day;
+      _message(
+        '${widget.isIncome ? 'Income' : 'Expense'} added'
+        '${isToday ? '.' : ' for ${_key(selectedDate)}. See it in History.'}',
+      );
     } catch (e) {
       final text = e.toString();
       _message(
@@ -490,11 +469,11 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
               children: [
                 if (widget.isIncome) ...[
                   _fundsSection(),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                 ],
                 _form(),
                 const SizedBox(height: 22),
-                _monthHeader(),
+                _todayHeader(),
                 const SizedBox(height: 10),
                 if (records.isEmpty)
                   Padding(
@@ -502,8 +481,8 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
                     child: Center(
                       child: Text(
                         widget.isIncome
-                            ? 'No income added this month.'
-                            : 'No expenses added this month.',
+                            ? 'No income added today.'
+                            : 'No expenses added today.',
                         style: const TextStyle(color: muted),
                       ),
                     ),
@@ -576,9 +555,11 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     }
   }
 
+  // Compact "My funds": one header line + a sideways row of small account
+  // chips. Tap a chip to pick it, hold a chip to delete that account.
   Widget _fundsSection() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF33252A), Color(0xFF0E0F13)],
@@ -591,120 +572,135 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text(
-                  'MY FUNDS',
-                  style: TextStyle(
-                    color: muted,
-                    letterSpacing: 1.3,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                  ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MY FUNDS · ${accounts.length} '
+                      '${accounts.length == 1 ? 'account' : 'accounts'}',
+                      style: const TextStyle(
+                        color: muted,
+                        letterSpacing: 1,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _money(totalBalance),
+                        style: const TextStyle(
+                          color: Color(0xFFF2B8AE),
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               TextButton.icon(
                 onPressed: _createAccount,
                 style: TextButton.styleFrom(
                   foregroundColor: peach,
-                  minimumSize: const Size(48, 40),
+                  minimumSize: const Size(48, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add account'),
+                label: const Text('Add'),
               ),
             ],
           ),
-          Text(
-            _money(totalBalance),
-            style: const TextStyle(
-              color: Color(0xFFF2B8AE),
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}'
-            ' · tap one to add income to it',
-            style: const TextStyle(color: muted, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (accounts.isEmpty)
-            const Text(
-              'No accounts yet. Tap "Add account" to create your first one '
-              '(Cash, Card or Mobile Banking).',
-              style: TextStyle(color: Colors.white70, fontSize: 12.5),
+            const Padding(
+              padding: EdgeInsets.only(right: 8),
+              child: Text(
+                'No accounts yet. Tap "Add" to create one.',
+                style: TextStyle(color: Colors.white70, fontSize: 12.5),
+              ),
             )
           else
-            ...accounts.map((a) {
-              final id = a['id'].toString();
-              final selected = id == selectedAccountId;
-              return GestureDetector(
-                onTap: () => setState(() => selectedAccountId = id),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
-                  decoration: BoxDecoration(
-                    color: card,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: selected ? peach : border.withOpacity(.7),
-                      width: selected ? 1.4 : 1,
+            SizedBox(
+              height: 52,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(right: 8),
+                itemCount: accounts.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final a = accounts[index];
+                  final selected = a['id'].toString() == selectedAccountId;
+
+                  return GestureDetector(
+                    onTap: () =>
+                        setState(() => selectedAccountId = a['id'].toString()),
+                    onLongPress: () => _deleteAccount(a),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: selected ? peach.withOpacity(.14) : card,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: selected ? peach : border.withOpacity(.7),
+                          width: selected ? 1.4 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _typeIcon(a['account_type']?.toString()),
+                            color: peach,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 9),
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 110,
+                                ),
+                                child: Text(
+                                  a['account_name']?.toString() ?? 'Account',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                _money((a['balance'] as num?)?.toDouble() ?? 0),
+                                style: const TextStyle(
+                                  color: peach,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _typeIcon(a['account_type']?.toString()),
-                        color: peach,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              a['account_name']?.toString() ?? 'Account',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                              ),
-                            ),
-                            Text(
-                              _typeName(a['account_type']?.toString()),
-                              style: const TextStyle(
-                                color: muted,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        _money((a['balance'] as num?)?.toDouble() ?? 0),
-                        style: const TextStyle(
-                          color: peach,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete account',
-                        onPressed: () => _deleteAccount(a),
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: red,
-                          size: 20,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
+                  );
+                },
+              ),
+            ),
+          if (accounts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Tap to choose · hold to delete',
+              style: TextStyle(color: muted, fontSize: 10.5),
+            ),
+          ],
         ],
       ),
     );
@@ -909,34 +905,23 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     );
   }
 
-  Widget _monthHeader() {
-    return Row(
+  Widget _todayHeader() {
+    final d = DateTime.now();
+    final date =
+        '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+    return Column(
       children: [
-        IconButton(
-          onPressed: () => _changeMonth(-1),
-          icon: const Icon(Icons.chevron_left, color: peach),
+        const Text(
+          'Today',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
-        Expanded(
-          child: Column(
-            children: [
-              Text(
-                _monthName(viewMonth),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Total ${widget.isIncome ? 'income' : 'expense'}: ${_money(monthTotal)}',
-                style: TextStyle(color: accent, fontSize: 12.5),
-              ),
-            ],
-          ),
-        ),
-        IconButton(
-          onPressed: () => _changeMonth(1),
-          icon: const Icon(Icons.chevron_right, color: peach),
+        const SizedBox(height: 2),
+        Text(date, style: const TextStyle(color: muted, fontSize: 11.5)),
+        const SizedBox(height: 4),
+        Text(
+          'Total ${widget.isIncome ? 'income' : 'expense'}: ${_money(todayTotal)}',
+          style: TextStyle(color: accent, fontSize: 12.5),
         ),
       ],
     );

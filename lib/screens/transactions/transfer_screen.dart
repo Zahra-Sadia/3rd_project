@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../widgets/bottom_navigation.dart';
+
 /// Moves money between two of the user's OWN accounts.
 /// It is not counted as income or expense. Pops with `true` when saved.
 class TransferScreen extends StatefulWidget {
@@ -328,6 +330,7 @@ class _TransferScreenState extends State<TransferScreen> {
       },
       child: Scaffold(
         backgroundColor: background,
+        bottomNavigationBar: const BottomNavigation(currentIndex: 3),
         appBar: AppBar(
           backgroundColor: background,
           foregroundColor: Colors.white,

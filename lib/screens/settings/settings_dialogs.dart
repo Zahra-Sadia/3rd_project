@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../constants/app_colors.dart';
+import '../../services/guest_session.dart';
+import '../../utils/app_routes.dart';
+import 'export_service.dart';
 
 void showMessage(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(
@@ -227,67 +232,222 @@ Widget _pinField(TextEditingController controller, String label) {
   );
 }
 
+/// Exports the user's income / expense records as a CSV or PDF file.
 void showExportDialog(BuildContext context) {
+  bool busy = false;
+
   showDialog(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      backgroundColor: AppColors.surface,
-      title: const Text(
-        'Export My Data',
-        style: TextStyle(color: AppColors.primaryText),
-      ),
-      content: const Text(
-        'Choose an export format. Actual file export still needs to be implemented.',
-        style: TextStyle(color: AppColors.secondaryText),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            showMessage(context, 'CSV export is not implemented yet.');
-          },
-          child: const Text('CSV'),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            showMessage(context, 'PDF export is not implemented yet.');
-          },
-          child: const Text('PDF'),
-        ),
-      ],
+    barrierDismissible: false,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (ctx, setState) {
+        Future<void> run(Future<String> Function() job) async {
+          setState(() => busy = true);
+          String message;
+          try {
+            message = await job();
+          } catch (e) {
+            message = 'Export failed: ${ExportService.friendly(e)}';
+          }
+          if (dialogContext.mounted) Navigator.pop(dialogContext);
+          if (context.mounted) showMessage(context, message);
+        }
+
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text(
+            'Export My Data',
+            style: TextStyle(color: AppColors.primaryText),
+          ),
+          content: busy
+              ? const Row(
+                  children: [
+                    SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.roseGold,
+                      ),
+                    ),
+                    SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        'Preparing your file...',
+                        style: TextStyle(color: AppColors.secondaryText),
+                      ),
+                    ),
+                  ],
+                )
+              : const Text(
+                  'Choose a format. All your income and expense records will be saved in one file.',
+                  style: TextStyle(color: AppColors.secondaryText),
+                ),
+          actions: busy
+              ? []
+              : [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () => run(ExportService.exportCsv),
+                    child: const Text(
+                      'CSV',
+                      style: TextStyle(color: AppColors.roseGold),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => run(ExportService.exportPdf),
+                    child: const Text(
+                      'PDF',
+                      style: TextStyle(color: AppColors.roseGold),
+                    ),
+                  ),
+                ],
+        );
+      },
     ),
   );
 }
 
+/// Permanently deletes the account: the user must type DELETE to confirm.
+/// Needs the `delete_my_account` function from delete_account.sql in Supabase.
 void showDeleteAccountDialog(BuildContext context) {
+  final confirmController = TextEditingController();
+  bool busy = false;
+  String? errorText;
+
   showDialog(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      backgroundColor: AppColors.surface,
-      title: const Text(
-        'Delete Account?',
-        style: TextStyle(color: AppColors.primaryText),
-      ),
-      content: const Text(
-        'This action is permanent. Account deletion is not connected yet.',
-        style: TextStyle(color: AppColors.secondaryText),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            showMessage(context, 'Account deletion has not been implemented.');
-          },
-          child: const Text('OK', style: TextStyle(color: AppColors.roseGold)),
-        ),
-      ],
+    barrierDismissible: false,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final canDelete = confirmController.text.trim() == 'DELETE';
+
+        Future<void> deleteNow() async {
+          setState(() {
+            busy = true;
+            errorText = null;
+          });
+          try {
+            await Supabase.instance.client.rpc('delete_my_account');
+            try {
+              // The account is already gone, so only clear this device.
+              await Supabase.instance.client.auth.signOut(
+                scope: SignOutScope.local,
+              );
+            } catch (_) {}
+            GuestSession.end();
+            if (dialogContext.mounted) Navigator.pop(dialogContext);
+            if (context.mounted) {
+              Navigator.pushNamedAndRemoveUntil(
+                context,
+                AppRoutes.login,
+                (route) => false,
+              );
+              showMessage(context, 'Your account has been deleted.');
+            }
+          } catch (e) {
+            debugPrint('Delete account error: $e');
+            setState(() {
+              busy = false;
+              errorText = 'Could not delete your account. Please try again.';
+            });
+          }
+        }
+
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text(
+            'Delete Account?',
+            style: TextStyle(color: AppColors.primaryText),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'This action is permanent. Your account and all your '
+                  'accounts, records, budgets, goals, loans and backups '
+                  'will be deleted and cannot be recovered.',
+                  style: TextStyle(color: AppColors.secondaryText),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Type DELETE to confirm:',
+                  style: TextStyle(color: AppColors.primaryText),
+                ),
+                TextField(
+                  controller: confirmController,
+                  enabled: !busy,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  style: const TextStyle(color: AppColors.primaryText),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: AppColors.secondaryText),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: Colors.redAccent),
+                    ),
+                  ),
+                ),
+                if (busy) ...[
+                  const SizedBox(height: 16),
+                  const Row(
+                    children: [
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.redAccent,
+                        ),
+                      ),
+                      SizedBox(width: 12),
+                      Text(
+                        'Deleting...',
+                        style: TextStyle(color: AppColors.secondaryText),
+                      ),
+                    ],
+                  ),
+                ],
+                if (errorText != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    errorText!,
+                    style: const TextStyle(color: Colors.redAccent),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: (busy || !canDelete) ? null : deleteNow,
+              child: Text(
+                'Delete',
+                style: TextStyle(
+                  color: (busy || !canDelete)
+                      ? AppColors.secondaryText
+                      : Colors.redAccent,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     ),
   );
+  // confirmController is not disposed by hand (the dialog is still fading
+  // out when it closes, and disposing now can cause a red error screen).
 }
 
 void showAutoLockDialog(

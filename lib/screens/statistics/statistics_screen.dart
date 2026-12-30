@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../widgets/bottom_navigation.dart';
+
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
 
@@ -33,6 +35,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   // Actual income / expense records
   List<Map<String, dynamic>> periodRecords = []; // selected Week/Month/Year
   List<Map<String, dynamic>> sixMonthRecords = []; // last 6 months
+
+  // Expenses with their account (loaded separately, so a missing column
+  // can never break the whole screen).
+  List<Map<String, dynamic>> accountRecords = [];
 
   bool isLoading = true;
   String? errorMessage;
@@ -118,6 +124,19 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           .from('categories')
           .select('id, name, icon, color')
           .eq('user_id', user.id);
+
+      try {
+        final accountRecordResponse = await supabase
+            .from(recordsTable)
+            .select('record_type, amount, account_id')
+            .eq('user_id', user.id)
+            .eq('record_type', 'expense')
+            .gte('record_date', dateKey(periodStart))
+            .lte('record_date', dateKey(periodEnd));
+        accountRecords = List<Map<String, dynamic>>.from(accountRecordResponse);
+      } catch (_) {
+        accountRecords = [];
+      }
 
       accounts = List<Map<String, dynamic>>.from(accountResponse);
       categoryInfo = {
@@ -217,7 +236,13 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   List<_ActivityBar> get activityBars {
     final isYear = selectedPeriod == 'Year';
 
-    final count = isYear ? 12 : periodEnd.difference(periodStart).inDays + 1;
+    // Month / Year stop at today (or this month), so the newest data is
+    // always at the right end. Older days are reached by swiping.
+    final count = isYear
+        ? now.month
+        : selectedPeriod == 'Month'
+        ? now.day
+        : periodEnd.difference(periodStart).inDays + 1;
 
     final income = List<double>.filled(count, 0);
     final expense = List<double>.filled(count, 0);
@@ -334,6 +359,222 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     ];
   }
 
+  static const List<Color> _donutPalette = [
+    Color(0xFFE9A39B),
+    Color(0xFF75D7B0),
+    Color(0xFFF2B8AE),
+    Color(0xFFB76E79),
+    Color(0xFFD9C3C0),
+    Color(0xFFE58B83),
+  ];
+
+  String _accountName(Map<String, dynamic> a) {
+    final name = a['account_name']?.toString().trim() ?? '';
+    if (name.isNotEmpty) return name;
+    final type = a['account_type']?.toString() ?? '';
+    return type.isEmpty ? 'Account' : type;
+  }
+
+  // Expenses of the selected period, grouped by account.
+  List<_DonutSlice> get spendingByAccount {
+    final names = {
+      for (final a in accounts) a['id'].toString(): _accountName(a),
+    };
+    final totals = <String, double>{};
+    for (final r in accountRecords) {
+      final name = names[r['account_id']?.toString()] ?? 'Other';
+      totals[name] = (totals[name] ?? 0) + _recordAmount(r);
+    }
+    final list = totals.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return [
+      for (var i = 0; i < list.length; i++)
+        _DonutSlice(
+          list[i].key,
+          list[i].value,
+          _donutPalette[i % _donutPalette.length],
+        ),
+    ];
+  }
+
+  // Current balance of every account (only accounts with money in them).
+  List<_DonutSlice> get balanceByAccount {
+    final list =
+        accounts
+            .where((a) => ((a['balance'] as num?)?.toDouble() ?? 0) > 0)
+            .toList()
+          ..sort(
+            (a, b) => ((b['balance'] as num?)?.toDouble() ?? 0).compareTo(
+              (a['balance'] as num?)?.toDouble() ?? 0,
+            ),
+          );
+    return [
+      for (var i = 0; i < list.length; i++)
+        _DonutSlice(
+          _accountName(list[i]),
+          (list[i]['balance'] as num).toDouble(),
+          _donutPalette[i % _donutPalette.length],
+        ),
+    ];
+  }
+
+  // Donut + legend. Used by all three pie cards.
+  Widget _donutBlock({
+    required List<_DonutSlice> slices,
+    required String centerTop,
+    required String centerBottom,
+  }) {
+    final total = slices.fold<double>(0, (s, e) => s + e.value);
+
+    return Column(
+      children: [
+        SizedBox(
+          width: 170,
+          height: 170,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              CustomPaint(
+                size: const Size(170, 170),
+                painter: _DonutPainter(slices: slices, trackColor: border),
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    centerBottom,
+                    style: const TextStyle(color: muted, fontSize: 10),
+                  ),
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    width: 100,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        centerTop,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        ...slices.map((slice) {
+          final percent = total > 0 ? slice.value / total * 100 : 0.0;
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: slice.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    slice.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+                Text(
+                  money(slice.value),
+                  style: TextStyle(
+                    color: slice.color,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 44,
+                  child: Text(
+                    '${percent.toStringAsFixed(1)}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(color: muted, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  // 1) Income vs expense donut
+  Widget _incomeExpenseDonutCard() {
+    final slices = [
+      if (plannedIncome > 0) _DonutSlice('Income', plannedIncome, green),
+      if (plannedExpenses > 0) _DonutSlice('Expenses', plannedExpenses, red),
+    ];
+
+    if (slices.isEmpty) {
+      return cardContainer(
+        child: emptyMessage('Add income and expenses to see this chart.'),
+      );
+    }
+
+    return cardContainer(
+      child: _donutBlock(
+        slices: slices,
+        centerTop: money(plannedSavings),
+        centerBottom: 'Savings',
+      ),
+    );
+  }
+
+  // 2) Spending by account donut
+  Widget _spendingByAccountCard() {
+    final slices = spendingByAccount;
+
+    if (slices.isEmpty) {
+      return cardContainer(
+        child: emptyMessage(
+          'No expenses added for $periodLabel, or your records have no account linked yet.',
+        ),
+      );
+    }
+
+    return cardContainer(
+      child: _donutBlock(
+        slices: slices,
+        centerTop: money(plannedExpenses),
+        centerBottom: 'Spent',
+      ),
+    );
+  }
+
+  // 3) Balance split donut
+  Widget _balanceDonutCard() {
+    final slices = balanceByAccount;
+
+    if (slices.isEmpty) {
+      return cardContainer(
+        child: emptyMessage('Add money to an account to see the split.'),
+      );
+    }
+
+    return cardContainer(
+      child: _donutBlock(
+        slices: slices,
+        centerTop: money(totalBalance),
+        centerBottom: 'Balance',
+      ),
+    );
+  }
+
   String money(double amount) {
     final value = amount.abs().toStringAsFixed(2);
     final parts = value.split('.');
@@ -425,6 +666,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
+      bottomNavigationBar: const BottomNavigation(currentIndex: 1),
       appBar: AppBar(
         backgroundColor: background,
         foregroundColor: Colors.white,
@@ -497,10 +739,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   const SizedBox(height: 25),
 
                   sectionTitle(
-                    'Income vs spending',
-                    subtitle: 'Money you added · $periodLabel',
+                    'Income and expense share',
+                    subtitle: 'How your money moved · $periodLabel',
                   ),
-                  _incomeSpendingCard(),
+                  _incomeExpenseDonutCard(),
 
                   const SizedBox(height: 25),
 
@@ -515,10 +757,54 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   const SizedBox(height: 25),
 
                   sectionTitle(
+                    'Income trend',
+                    subtitle: 'Line graph of income · $periodLabel',
+                  ),
+                  _lineGraphCard(
+                    values: activityBars.map((b) => b.income).toList(),
+                    labels: activityBars.map((b) => b.label).toList(),
+                    color: green,
+                    emptyText:
+                        'No income recorded for ${periodLabel.toLowerCase()}.',
+                  ),
+
+                  const SizedBox(height: 25),
+
+                  sectionTitle(
+                    'Expense trend',
+                    subtitle: 'Line graph of expenses · $periodLabel',
+                  ),
+                  _lineGraphCard(
+                    values: activityBars.map((b) => b.expense).toList(),
+                    labels: activityBars.map((b) => b.label).toList(),
+                    color: red,
+                    emptyText:
+                        'No expenses recorded for ${periodLabel.toLowerCase()}.',
+                  ),
+
+                  const SizedBox(height: 25),
+
+                  sectionTitle(
                     'Expense categories',
                     subtitle: 'Where your money goes · by category',
                   ),
                   _categoriesCard(),
+
+                  const SizedBox(height: 25),
+
+                  sectionTitle(
+                    'Where your balance sits',
+                    subtitle: 'Share of each account in your total balance',
+                  ),
+                  _balanceDonutCard(),
+
+                  const SizedBox(height: 25),
+
+                  sectionTitle(
+                    'Spending by account',
+                    subtitle: 'Cash, card and mobile banking · $periodLabel',
+                  ),
+                  _spendingByAccountCard(),
 
                   const SizedBox(height: 25),
 
@@ -532,14 +818,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                     subtitle: 'Actual income minus actual expenses',
                   ),
                   _sixMonthSavingsCard(),
-
-                  const SizedBox(height: 25),
-
-                  sectionTitle(
-                    'Net worth',
-                    subtitle: 'Your current recorded account balance',
-                  ),
-                  _netWorthCard(),
 
                   const SizedBox(height: 15),
                 ],
@@ -663,58 +941,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _incomeSpendingCard() {
-    final maximum = [
-      plannedIncome,
-      plannedExpenses,
-      1.0,
-    ].reduce((a, b) => a > b ? a : b);
-
-    return cardContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _legendDot(green, 'Income'),
-          const SizedBox(height: 15),
-          _amountBar(
-            label: 'Income',
-            amount: plannedIncome,
-            maximum: maximum,
-            color: green,
-          ),
-          const SizedBox(height: 20),
-          _amountBar(
-            label: 'Expenses',
-            amount: plannedExpenses,
-            maximum: maximum,
-            color: red,
-          ),
-          const SizedBox(height: 18),
-          const Divider(color: border),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Savings',
-                style: TextStyle(color: muted, fontSize: 12),
-              ),
-              Text(
-                money(plannedSavings),
-                style: TextStyle(
-                  color: plannedSavings >= 0 ? green : red,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-          if (plannedIncome == 0 && plannedExpenses == 0)
-            emptyMessage('Add income and expenses to see your chart.'),
-        ],
-      ),
-    );
-  }
-
   Widget _legendDot(Color color, String label) {
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -726,48 +952,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         ),
         const SizedBox(width: 6),
         Text(label, style: const TextStyle(color: muted, fontSize: 11)),
-      ],
-    );
-  }
-
-  Widget _amountBar({
-    required String label,
-    required double amount,
-    required double maximum,
-    required Color color,
-  }) {
-    final progress = (amount.abs() / maximum).clamp(0.0, 1.0);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
-            ),
-            Text(
-              money(amount),
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 9),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 9,
-            backgroundColor: border,
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-          ),
-        ),
       ],
     );
   }
@@ -909,30 +1093,28 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               'No actual income or expenses recorded for ${periodLabel.toLowerCase()}.',
             )
           else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final width = math.max(
-                  constraints.maxWidth,
-                  bars.length * groupWidth,
+            _scrollChart(
+              height: 200,
+              itemCount: bars.length,
+              itemWidth: groupWidth,
+              top: () {
+                final peak = bars.fold<double>(
+                  0,
+                  (m, b) => math.max(m, math.max(b.income, b.expense)),
                 );
-
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: width,
-                    height: 200,
-                    child: CustomPaint(
-                      painter: _ActivityChartPainter(
-                        bars: bars,
-                        incomeColor: green,
-                        expenseColor: red,
-                        gridColor: border,
-                        labelColor: muted,
-                      ),
-                    ),
-                  ),
-                );
-              },
+                return peak <= 0 ? 1.0 : peak * 1.1;
+              }(),
+              topPadding: 0,
+              labelDy: 2,
+              lastLabel: 2,
+              painterBuilder: (showAxis) => _ActivityChartPainter(
+                bars: bars,
+                incomeColor: green,
+                expenseColor: red,
+                gridColor: border,
+                labelColor: muted,
+                showAxis: showAxis,
+              ),
             ),
           const SizedBox(height: 14),
           const Divider(color: border),
@@ -972,6 +1154,161 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  // A chart with a fixed value axis on the left and a sideways-scrolling
+  // plot. It opens at the newest data (today) - swipe right to see older days.
+  Widget _scrollChart({
+    required double height,
+    required int itemCount,
+    required double itemWidth,
+    required double top,
+    required double topPadding,
+    required double labelDy,
+    required int lastLabel,
+    required CustomPainter Function(bool showAxis) painterBuilder,
+  }) {
+    const axisWidth = 34.0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth - axisWidth;
+        final width = math.max(available, itemCount * itemWidth);
+
+        return SizedBox(
+          height: height,
+          child: Row(
+            children: [
+              SizedBox(
+                width: axisWidth,
+                height: height,
+                child: CustomPaint(
+                  painter: _AxisPainter(
+                    top: top,
+                    topPadding: topPadding,
+                    bottomPadding: 22,
+                    labelDy: labelDy,
+                    lastLabel: lastLabel,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _EndScroller(
+                  key: ValueKey('$selectedPeriod-$itemCount'),
+                  child: SizedBox(
+                    width: width,
+                    height: height,
+                    child: CustomPaint(painter: painterBuilder(false)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // One line graph (a single series) with area fill, used for the
+  // income line and the expense line.
+  Widget _lineGraphCard({
+    required List<double> values,
+    required List<String> labels,
+    required Color color,
+    required String emptyText,
+  }) {
+    final hasData = values.any((v) => v > 0);
+    final total = values.fold<double>(0, (s, v) => s + v);
+    final highest = values.isEmpty ? 0.0 : values.reduce(math.max);
+    final highestIndex = values.indexOf(highest);
+    final average = values.isEmpty ? 0.0 : total / values.length;
+
+    final pointWidth = selectedPeriod == 'Week'
+        ? 0.0
+        : (selectedPeriod == 'Year' ? 38.0 : 26.0);
+
+    return cardContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!hasData)
+            emptyMessage(emptyText)
+          else
+            _scrollChart(
+              height: 180,
+              itemCount: values.length,
+              itemWidth: pointWidth,
+              top: highest <= 0 ? 1.0 : highest * 1.1,
+              topPadding: 8,
+              labelDy: -5,
+              lastLabel: 3,
+              painterBuilder: (showAxis) => _LineChartPainter(
+                values: values,
+                labels: labels,
+                lineColor: color,
+                gridColor: border,
+                labelColor: muted,
+                showAxis: showAxis,
+              ),
+            ),
+          const SizedBox(height: 14),
+          const Divider(color: border),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Total', style: TextStyle(color: muted, fontSize: 12)),
+              Text(
+                money(total),
+                style: TextStyle(
+                  color: color,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                selectedPeriod == 'Year' ? 'Monthly average' : 'Daily average',
+                style: const TextStyle(color: muted, fontSize: 12),
+              ),
+              Text(
+                money(average),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          if (highest > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Highest',
+                  style: TextStyle(color: muted, fontSize: 12),
+                ),
+                Text(
+                  '${money(highest)} · ${labels[highestIndex]}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1111,34 +1448,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       ),
     );
   }
-
-  Widget _netWorthCard() {
-    return cardContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Total recorded account balance',
-            style: TextStyle(color: muted, fontSize: 11),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            money(totalBalance),
-            style: const TextStyle(
-              color: peachLight,
-              fontSize: 25,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '${accounts.length} financial account${accounts.length == 1 ? '' : 's'}',
-            style: const TextStyle(color: muted, fontSize: 11),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1202,6 +1511,7 @@ class _ActivityChartPainter extends CustomPainter {
   final Color expenseColor;
   final Color gridColor;
   final Color labelColor;
+  final bool showAxis;
 
   _ActivityChartPainter({
     required this.bars,
@@ -1209,6 +1519,7 @@ class _ActivityChartPainter extends CustomPainter {
     required this.expenseColor,
     required this.gridColor,
     required this.labelColor,
+    this.showAxis = true,
   });
 
   @override
@@ -1236,7 +1547,7 @@ class _ActivityChartPainter extends CustomPainter {
       final y = plotHeight * i / 3;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
 
-      if (i < 3) {
+      if (i < 3 && showAxis) {
         _drawText(
           canvas,
           _compactMoney(top * (1 - i / 3)),
@@ -1400,4 +1711,272 @@ class _SavingsChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+// Single-series line graph with soft area fill and dots.
+class _LineChartPainter extends CustomPainter {
+  final List<double> values;
+  final List<String> labels;
+  final Color lineColor;
+  final Color gridColor;
+  final Color labelColor;
+  final bool showAxis;
+
+  _LineChartPainter({
+    required this.values,
+    required this.labels,
+    required this.lineColor,
+    required this.gridColor,
+    required this.labelColor,
+    this.showAxis = true,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.isEmpty) return;
+
+    const bottomPadding = 22.0;
+    const topPadding = 8.0;
+    final leftPadding = showAxis ? 30.0 : 6.0;
+    final plotHeight = size.height - bottomPadding - topPadding;
+    final plotWidth = size.width - leftPadding - 8;
+
+    final peak = values.reduce(math.max);
+    final top = peak <= 0 ? 1.0 : peak * 1.1;
+
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 0.8;
+
+    const labelStyle = TextStyle(color: Color(0xFFA39A9C), fontSize: 8.5);
+
+    for (int i = 0; i <= 3; i++) {
+      final y = topPadding + plotHeight * i / 3;
+      canvas.drawLine(Offset(leftPadding, y), Offset(size.width, y), gridPaint);
+      if (showAxis) {
+        _drawText(
+          canvas,
+          _compactMoney(top * (1 - i / 3)),
+          Offset(0, y - 5),
+          labelStyle,
+          centered: false,
+        );
+      }
+    }
+
+    final count = values.length;
+    final step = count > 1 ? plotWidth / (count - 1) : 0.0;
+
+    Offset point(int i) {
+      final x = count > 1
+          ? leftPadding + step * i
+          : leftPadding + plotWidth / 2;
+      final y = topPadding + plotHeight - (values[i] / top * plotHeight);
+      return Offset(x, y);
+    }
+
+    final line = Path()..moveTo(point(0).dx, point(0).dy);
+    for (int i = 1; i < count; i++) {
+      line.lineTo(point(i).dx, point(i).dy);
+    }
+
+    // soft area under the line
+    final area = Path.from(line)
+      ..lineTo(point(count - 1).dx, topPadding + plotHeight)
+      ..lineTo(point(0).dx, topPadding + plotHeight)
+      ..close();
+
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            lineColor.withValues(alpha: 0.28),
+            lineColor.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromLTWH(0, topPadding, size.width, plotHeight)),
+    );
+
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = lineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // dots only where there is money, so empty days stay clean
+    for (int i = 0; i < count; i++) {
+      if (values[i] > 0) {
+        canvas.drawCircle(point(i), 3.2, Paint()..color = lineColor);
+        canvas.drawCircle(
+          point(i),
+          1.4,
+          Paint()..color = const Color(0xFF10131A),
+        );
+      }
+    }
+
+    // x labels: show every label for short ranges, otherwise skip some
+    final every = count > 14 ? 5 : 1;
+    for (int i = 0; i < count; i++) {
+      if (i % every != 0) continue;
+      _drawText(
+        canvas,
+        labels[i],
+        Offset(point(i).dx, size.height - bottomPadding + 7),
+        TextStyle(color: labelColor, fontSize: 9),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+class _DonutSlice {
+  final String label;
+  final double value;
+  final Color color;
+
+  const _DonutSlice(this.label, this.value, this.color);
+}
+
+// Donut chart drawn with Flutter's own canvas (no package needed).
+class _DonutPainter extends CustomPainter {
+  final List<_DonutSlice> slices;
+  final Color trackColor;
+
+  _DonutPainter({required this.slices, required this.trackColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 24.0;
+    final rect = Rect.fromLTWH(
+      stroke / 2,
+      stroke / 2,
+      size.width - stroke,
+      size.height - stroke,
+    );
+
+    canvas.drawArc(
+      rect,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+
+    final total = slices.fold<double>(0, (s, e) => s + e.value);
+    if (total <= 0) return;
+
+    // A small gap between slices looks cleaner (not for a single slice).
+    final gap = slices.length > 1 ? 0.05 : 0.0;
+    var start = -math.pi / 2;
+
+    for (final slice in slices) {
+      final sweep = slice.value / total * math.pi * 2;
+      final drawSweep = math.max(sweep - gap, 0.01);
+
+      canvas.drawArc(
+        rect,
+        start + gap / 2,
+        drawSweep,
+        false,
+        Paint()
+          ..color = slice.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.butt,
+      );
+
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+// Fixed value labels (left side) for the scrolling charts.
+class _AxisPainter extends CustomPainter {
+  final double top;
+  final double topPadding;
+  final double bottomPadding;
+  final double labelDy;
+  final int lastLabel; // last grid-line index that gets a label
+
+  _AxisPainter({
+    required this.top,
+    required this.topPadding,
+    required this.bottomPadding,
+    required this.labelDy,
+    required this.lastLabel,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plotHeight = size.height - bottomPadding - topPadding;
+    const style = TextStyle(color: Color(0xFFA39A9C), fontSize: 8.5);
+
+    for (int i = 0; i <= lastLabel; i++) {
+      final y = topPadding + plotHeight * i / 3;
+      _drawText(
+        canvas,
+        _compactMoney(top * (1 - i / 3)),
+        Offset(0, y + labelDy),
+        style,
+        centered: false,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+// Horizontal scroller that starts at the right end (today / newest data).
+class _EndScroller extends StatefulWidget {
+  final Widget child;
+
+  const _EndScroller({super.key, required this.child});
+
+  @override
+  State<_EndScroller> createState() => _EndScrollerState();
+}
+
+class _EndScrollerState extends State<_EndScroller> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_controller.hasClients) {
+        _controller.jumpTo(_controller.position.maxScrollExtent);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      child: widget.child,
+    );
+  }
 }

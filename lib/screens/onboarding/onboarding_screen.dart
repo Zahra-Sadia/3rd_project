@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import '../../constants/app_colors.dart';
@@ -215,36 +213,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             Colors.black.withValues(alpha: 0.35),
                             Colors.black.withValues(alpha: 0.80),
                           ],
-                        ),
-                      ),
-                    ),
-
-                    // Glass icon
-                    Positioned(
-                      left: 20,
-                      bottom: 20,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                          child: Container(
-                            width: 54,
-                            height: 54,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.08),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AppColors.roseGold.withValues(
-                                  alpha: 0.35,
-                                ),
-                              ),
-                            ),
-                            child: Icon(
-                              data.icon,
-                              color: AppColors.roseGold,
-                              size: 24,
-                            ),
-                          ),
                         ),
                       ),
                     ),

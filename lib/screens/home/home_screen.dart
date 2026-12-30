@@ -6,15 +6,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/app_colors.dart';
 import '../../utils/app_routes.dart';
 import '../../widgets/app_logo.dart';
+import '../../widgets/bottom_navigation.dart';
 import '../../services/guest_session.dart';
 import '../goals/goals_screen.dart';
 import '../income/income_screen.dart';
-import '../expense/expense_screen.dart';
-import '../statistics/statistics_screen.dart';
 import '../budget/set_budget_screen.dart';
 import '../loans/loans_screen.dart';
 import '../categories/category_helpers.dart';
-import '../transactions/transfer_screen.dart';
 import '../transactions/transaction_history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -44,7 +42,6 @@ class _HomeScreenState extends State<HomeScreen> {
   // amount, record_date, category_id).
   static const String _recordsTable = 'income_expense_records';
 
-  int selectedIndex = 0;
   String selectedCurrency = 'BDT';
   List<Map<String, dynamic>> accounts = [];
   List<Map<String, dynamic>> expenseCategories = [];
@@ -97,6 +94,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadDashboardData();
+    BottomNavigation.homeRefresh.addListener(_onHomeRefresh);
+  }
+
+  // The shared bottom bar asks Home to reload when you come back to it.
+  void _onHomeRefresh() {
+    if (mounted) _loadDashboardData();
+  }
+
+  @override
+  void dispose() {
+    BottomNavigation.homeRefresh.removeListener(_onHomeRefresh);
+    super.dispose();
   }
 
   Future<void> _loadHidePreference() async {
@@ -224,10 +233,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (overviewPeriod == 'Week') {
       return '${start.day} ${_monthShort[start.month - 1]} - '
-          '${end.day} ${_monthShort[end.month - 1]} · Actual';
+          '${end.day} ${_monthShort[end.month - 1]}';
     }
 
-    return 'Today, ${start.day} ${_monthShort[start.month - 1]} · Actual';
+    return 'Today, ${start.day} ${_monthShort[start.month - 1]}';
   }
 
   String _dateKey(DateTime d) =>
@@ -292,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen> {
         expenseTotal += amount;
 
         final category = categoryLookup[row['category_id']?.toString()];
-        final name = category?['name']?.toString() ?? 'Other';
+        final name = category?['name']?.toString() ?? 'No category';
 
         final entry = grouped.putIfAbsent(
           name,
@@ -362,22 +371,14 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       final info = {for (final c in cats) c['id'].toString(): c};
 
-      const palette = [
-        Color(0xFFE9A39B),
-        Color(0xFF75D7B0),
-        Color(0xFFF2B8AE),
-        Color(0xFFB76E79),
-        Color(0xFFD9C3C0),
-        Color(0xFF9FB8E8),
-        Color(0xFFE8D28F),
-      ];
+      const palette = categoryColors;
 
       final groups = <String, Map<String, dynamic>>{};
 
       for (final row in rows) {
         final amount = (row['amount'] as num?)?.toDouble() ?? 0;
         final category = info[row['category_id']?.toString()];
-        final name = category?['name']?.toString() ?? 'Other';
+        final name = category?['name']?.toString() ?? 'No category';
         final note = row['description']?.toString().trim() ?? '';
 
         final group = groups.putIfAbsent(
@@ -1118,130 +1119,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // Goals has its own bar and returns the tab you tapped.
   Future<void> _onNavigationTap(int index) async {
-    if (index == 4) {
-      await Navigator.pushNamed(context, AppRoutes.menu);
-
-      if (mounted) {
-        await _loadDashboardData();
-      }
-      return;
-    }
-
-    if (index == 2) {
-      _showAddOptions();
-      return;
-    }
-
-    if (index == 3) {
-      if (GuestSession.isGuest) {
-        _requireLogin();
-        return;
-      }
-
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const TransferScreen()),
-      );
-
-      if (mounted) {
-        await _loadDashboardData();
-      }
-      return;
-    }
-
-    if (index == 1) {
-      if (GuestSession.isGuest) {
-        _requireLogin();
-        return;
-      }
-
-      setState(() => selectedIndex = 1);
-
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const StatisticsScreen()),
-      );
-
-      if (mounted) {
-        await _loadDashboardData();
-      }
-      return;
-    }
-
-    setState(() => selectedIndex = 0);
-  }
-
-  Future<void> _showAddOptions() async {
-    if (GuestSession.isGuest) {
-      _requireLogin();
-      return;
-    }
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: cardLight,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                height: 4,
-                width: 42,
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Quick Add',
-                style: TextStyle(
-                  color: AppColors.primaryText,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: _sheetAction(
-                      icon: Icons.add_circle_outline,
-                      title: 'Income',
-                      color: green,
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-
-                        _push(const IncomeScreen());
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _sheetAction(
-                      icon: Icons.remove_circle_outline,
-                      title: 'Expense',
-                      color: red,
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-
-                        _push(const ExpenseScreen());
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    await BottomNavigation.go(context, index, from: 0);
   }
 
   @override
@@ -1278,7 +1158,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                    const Icon(Icons.eco_outlined, color: green, size: 20),
+                    _currencyButton(),
                   ],
                 ),
                 const SizedBox(height: 5),
@@ -1308,7 +1188,113 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: _bottomBar(),
+      bottomNavigationBar: const BottomNavigation(currentIndex: 0),
+    );
+  }
+
+  // Eye-catching currency picker (shown next to the user's name).
+  Widget _currencyButton() {
+    final symbol = (currencySymbols[selectedCurrency] ?? '৳').trim();
+    return PopupMenuButton<String>(
+      tooltip: 'Change currency',
+      color: cardLight,
+      offset: const Offset(0, 44),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: peach.withOpacity(.35)),
+      ),
+      onSelected: (value) => setState(() => selectedCurrency = value),
+      itemBuilder: (context) => currencySymbols.entries
+          .map(
+            (e) => PopupMenuItem<String>(
+              value: e.key,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 34,
+                    child: Text(
+                      e.value.trim(),
+                      style: const TextStyle(
+                        color: peach,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    e.key,
+                    style: TextStyle(
+                      color: e.key == selectedCurrency
+                          ? peach
+                          : AppColors.primaryText,
+                      fontWeight: e.key == selectedCurrency
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+          .toList(),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(5, 5, 10, 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(30),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF3A262B), Color(0xFF1C1519)],
+          ),
+          border: Border.all(color: peach.withOpacity(.75), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: peach.withOpacity(.28),
+              blurRadius: 12,
+              spreadRadius: 0.5,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFF2B8B0), Color(0xFFB76E79)],
+                ),
+              ),
+              child: Text(
+                symbol,
+                style: const TextStyle(
+                  color: Color(0xFF08090D),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Text(
+              selectedCurrency,
+              style: const TextStyle(
+                color: AppColors.primaryText,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+              ),
+            ),
+            const SizedBox(width: 3),
+            const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: peach,
+              size: 18,
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1323,14 +1309,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(width: 9),
         Expanded(child: const AppLogo(fontSize: 22, showTagline: false)),
-        _roundIcon(Icons.search, () => _showMessage('Search is coming soon.')),
-        const SizedBox(width: 8),
-        _roundIcon(
-          Icons.notifications_none,
-          () => _showMessage('You have no new notifications.'),
-          dot: true,
-        ),
-        const SizedBox(width: 8),
         GestureDetector(
           onTap: () {
             if (GuestSession.isGuest) {
@@ -1340,7 +1318,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Navigator.pushNamed(context, AppRoutes.profile);
           },
           child: CircleAvatar(
-            radius: 16,
+            radius: 20,
             backgroundColor: const Color(0xFF2A2326),
             child: Text(
               displayName.trim().isNotEmpty
@@ -1348,46 +1326,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   : 'U',
               style: const TextStyle(
                 color: AppColors.primaryText,
-                fontSize: 12,
+                fontSize: 15,
               ),
             ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _roundIcon(IconData icon, VoidCallback onTap, {bool dot = false}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 34,
-        width: 34,
-        decoration: BoxDecoration(
-          color: card,
-          shape: BoxShape.circle,
-          border: Border.all(color: border.withOpacity(.7)),
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Icon(icon, color: Colors.white70, size: 18),
-            if (dot)
-              Positioned(
-                right: 8,
-                top: 7,
-                child: Container(
-                  height: 5,
-                  width: 5,
-                  decoration: const BoxDecoration(
-                    color: red,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1601,37 +1545,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-              ),
-              const SizedBox(width: 5),
-              const Icon(Icons.info_outline, color: muted, size: 11),
-              const SizedBox(width: 8),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: selectedCurrency,
-                  isDense: true,
-                  dropdownColor: cardLight,
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down,
-                    color: peach,
-                    size: 14,
-                  ),
-                  style: const TextStyle(
-                    color: peach,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  items: currencySymbols.keys
-                      .map(
-                        (currency) => DropdownMenuItem(
-                          value: currency,
-                          child: Text(currency),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) setState(() => selectedCurrency = value);
-                  },
                 ),
               ),
             ],
@@ -2143,15 +2056,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _spendingCard() {
-    final chartValues = actualExpenseCategories
-        .map<double>((item) => (item['amount'] as num?)?.toDouble() ?? 0)
-        .toList();
+    const ashy = Color(0xFFA89F9F);
 
-    final chartColors = actualExpenseCategories
-        .map<Color>(
-          (item) => Color((item['color'] as num?)?.toInt() ?? 0xFFE9A39B),
-        )
-        .toList();
+    // Only two parts: money spent and money still left from today's income.
+    final chartValues = <double>[];
+    final chartColors = <Color>[];
+
+    if (actualExpense > 0) {
+      chartValues.add(actualExpense);
+      chartColors.add(ashy);
+    }
 
     final leftover = actualIncome - actualExpense;
 
@@ -2294,27 +2208,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ...actualExpenseCategories.take(4).map((item) {
-                        final name = item['name']?.toString() ?? 'Category';
-
-                        final amount =
-                            (item['amount'] as num?)?.toDouble() ?? 0;
-
-                        final color = Color(
-                          (item['color'] as num?)?.toInt() ?? 0xFFE9A39B,
-                        );
-
-                        return _legendRow(name, amount, color);
-                      }),
-
-                      if (actualExpenseCategories.length > 4)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            '+ ${actualExpenseCategories.length - 4} more',
-                            style: const TextStyle(color: muted, fontSize: 10),
-                          ),
-                        ),
+                      if (actualExpense > 0)
+                        _legendRow('Spent', actualExpense, ashy),
 
                       if (leftover > 0)
                         _legendRow('Left to spend', leftover, green),
@@ -2453,123 +2348,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _bottomBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0B0A0D),
-        border: Border(top: BorderSide(color: border.withOpacity(.7))),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _navItem(Icons.home_outlined, 'Home', 0),
-            _navItem(Icons.bar_chart_rounded, 'Statistics', 1),
-            GestureDetector(
-              onTap: _showAddOptions,
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [peachLight, peach, roseDeep],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: peach.withOpacity(.35),
-                      blurRadius: 14,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                ),
-                child: const Icon(Icons.add, color: background, size: 28),
-              ),
-            ),
-            _navItem(Icons.swap_horiz_rounded, 'Transaction', 3),
-            _navItem(Icons.grid_view_rounded, 'More', 4),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _navItem(IconData icon, String label, int index) {
-    final selected = selectedIndex == index;
-    return GestureDetector(
-      onTap: () => _onNavigationTap(index),
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 58,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 19,
-              color: selected ? peach : const Color(0xFF8E8588),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? peach : const Color(0xFF8E8588),
-                fontSize: 8.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Container(
-              width: 22,
-              height: 2,
-              decoration: BoxDecoration(
-                color: selected ? peach : Colors.transparent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sheetAction({
-    required IconData icon,
-    required String title,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: border.withOpacity(.7)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: color, size: 23),
-            const SizedBox(width: 8),
-            Text(
-              title,
-              style: const TextStyle(
-                color: AppColors.primaryText,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

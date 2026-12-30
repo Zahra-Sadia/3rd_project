@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../constants/app_colors.dart';
 import '../../utils/app_routes.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/glass_card.dart';
 
 class VerifyEmailScreen extends StatefulWidget {
   final String email;
@@ -74,30 +77,157 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Verify Email')),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Stack(
           children: [
-            Text('Enter the code sent to ${widget.email}'),
-            const SizedBox(height: 20),
-            TextField(
-              controller: codeController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Verification code',
-                border: OutlineInputBorder(),
+            // TOP GLOW
+            Positioned(
+              top: -120,
+              right: -100,
+              child: Container(
+                width: 300,
+                height: 300,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.roseGold.withValues(alpha: 0.07),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.roseGold.withValues(alpha: 0.10),
+                      blurRadius: 130,
+                      spreadRadius: 35,
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: isLoading ? null : _verifyEmail,
-                child: isLoading
-                    ? const CircularProgressIndicator()
-                    : const Text('VERIFY EMAIL'),
+
+            SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // BACK BUTTON
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      color: AppColors.primaryText,
+                      size: 20,
+                    ),
+                  ),
+
+                  const SizedBox(height: 30),
+
+                  // LOGO
+                  const Center(child: AppLogo(fontSize: 48)),
+
+                  const SizedBox(height: 28),
+
+                  const Center(
+                    child: Text(
+                      'Verify your email',
+                      style: TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  Center(
+                    child: Text(
+                      'Enter the code sent to\n${widget.email}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 40),
+
+                  const Text(
+                    'VERIFICATION CODE',
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 10,
+                      letterSpacing: 2,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  GlassCard(
+                    borderRadius: 16.0,
+                    padding: EdgeInsets.zero,
+                    child: TextField(
+                      controller: codeController,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 14,
+                        letterSpacing: 3,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: 'Enter the code',
+                        hintStyle: TextStyle(
+                          color: AppColors.mutedText,
+                          letterSpacing: 0,
+                        ),
+                        prefixIcon: Icon(
+                          Icons.mark_email_read_outlined,
+                          color: AppColors.roseGold,
+                        ),
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 17,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 30),
+
+                  // VERIFY BUTTON
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: isLoading ? null : _verifyEmail,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.roseGold,
+                        foregroundColor: AppColors.background,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: isLoading
+                          ? const SizedBox(
+                              height: 22,
+                              width: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.background,
+                              ),
+                            )
+                          : const Text(
+                              'VERIFY EMAIL',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 2,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

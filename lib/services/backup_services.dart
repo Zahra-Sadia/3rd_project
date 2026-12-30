@@ -63,7 +63,6 @@ class BackupService {
     final budgets = await _fetch('budgets', userId, optional: true);
     final loans = await _fetch('loans', userId, optional: true);
     final loanPayments = await _fetch('loan_payments', userId, optional: true);
-    final bills = await _fetch('bills', userId, optional: true);
     final goals = await _fetch('goals', userId, optional: true);
     final goalTransactions = await _fetch(
       'goal_transactions',
@@ -81,7 +80,6 @@ class BackupService {
       'budgets': budgets,
       'loans': loans,
       'loan_payments': loanPayments,
-      'bills': bills,
       'goals': goals,
       'goal_transactions': goalTransactions,
       'goal_saving_rules': goalRules,

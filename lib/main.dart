@@ -9,9 +9,7 @@ import 'screens/splash/splash_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_routes.dart';
-import 'screens/settings/settings_screen.dart';
 import 'screens/goals/goals_screen.dart';
-import 'services/notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
@@ -21,7 +19,6 @@ Future<void> main() async {
     url: 'https://gxpitopdugqmxnckcwcd.supabase.co',
     publishableKey: 'sb_publishable_xvkOomNXQ4024A1GNPre0A_qG2gCbMh',
   );
-  await NotificationService.initialize();
 
   runApp(const AspireXApp());
 }
@@ -56,8 +53,6 @@ class AspireXApp extends StatelessWidget {
         AppRoutes.profile: (context) => const ProfileScreen(),
 
         AppRoutes.menu: (context) => const MenuScreen(),
-
-        AppRoutes.settings: (context) => const SettingsScreen(),
 
         AppRoutes.goals: (context) => const GoalsScreen(),
       },

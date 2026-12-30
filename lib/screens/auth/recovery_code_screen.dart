@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../constants/app_colors.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/glass_card.dart';
+
 class RecoveryCodeScreen extends StatefulWidget {
   final String email;
 
@@ -146,106 +150,229 @@ class _RecoveryCodeScreenState extends State<RecoveryCodeScreen> {
     super.dispose();
   }
 
+  // Label above a field
+  Widget _label(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: AppColors.secondaryText,
+          fontSize: 10,
+          letterSpacing: 2,
+        ),
+      ),
+    );
+  }
+
+  // Glass text field in the app style
+  Widget _field({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+    bool obscure = false,
+    VoidCallback? onToggle,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return GlassCard(
+      borderRadius: 16.0,
+      padding: EdgeInsets.zero,
+      child: TextField(
+        controller: controller,
+        obscureText: obscure,
+        keyboardType: keyboardType,
+        style: const TextStyle(color: AppColors.primaryText, fontSize: 14),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: const TextStyle(color: AppColors.mutedText),
+          prefixIcon: Icon(icon, color: AppColors.roseGold),
+          suffixIcon: onToggle == null
+              ? null
+              : IconButton(
+                  onPressed: onToggle,
+                  icon: Icon(
+                    obscure
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    color: AppColors.secondaryText,
+                  ),
+                ),
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 17,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Reset Password')),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Stack(
           children: [
-            Text(
-              'Enter the recovery code sent to ${widget.email}',
-              textAlign: TextAlign.center,
-            ),
-
-            const SizedBox(height: 16),
-
-            // RECOVERY CODE
-            TextField(
-              controller: codeController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Recovery code',
-                border: OutlineInputBorder(),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // NEW PASSWORD
-            TextField(
-              controller: passwordController,
-              obscureText: obscurePassword,
-              decoration: InputDecoration(
-                labelText: 'New password',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      obscurePassword = !obscurePassword;
-                    });
-                  },
-                  icon: Icon(
-                    obscurePassword
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                  ),
+            // TOP GLOW
+            Positioned(
+              top: -120,
+              right: -100,
+              child: Container(
+                width: 300,
+                height: 300,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.roseGold.withValues(alpha: 0.07),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.roseGold.withValues(alpha: 0.10),
+                      blurRadius: 130,
+                      spreadRadius: 35,
+                    ),
+                  ],
                 ),
               ),
             ),
 
-            const SizedBox(height: 8),
-
-            // PASSWORD RULES
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Password must be at least 8 characters and contain '
-                'uppercase, lowercase, number and special character.',
-                style: TextStyle(color: Colors.grey, fontSize: 11, height: 1.4),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // CONFIRM PASSWORD
-            TextField(
-              controller: confirmPasswordController,
-              obscureText: obscureConfirmPassword,
-              decoration: InputDecoration(
-                labelText: 'Confirm new password',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      obscureConfirmPassword = !obscureConfirmPassword;
-                    });
-                  },
-                  icon: Icon(
-                    obscureConfirmPassword
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
+            SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // BACK BUTTON
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      color: AppColors.primaryText,
+                      size: 20,
+                    ),
                   ),
-                ),
-              ),
-            ),
 
-            const SizedBox(height: 20),
+                  const SizedBox(height: 20),
 
-            // UPDATE PASSWORD BUTTON
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: isLoading ? null : _resetPassword,
-                child: isLoading
-                    ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('UPDATE PASSWORD'),
+                  // LOGO
+                  const Center(child: AppLogo(fontSize: 48)),
+
+                  const SizedBox(height: 24),
+
+                  const Center(
+                    child: Text(
+                      'Reset password',
+                      style: TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  Center(
+                    child: Text(
+                      'Enter the recovery code sent to\n${widget.email}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 34),
+
+                  // RECOVERY CODE
+                  _label('RECOVERY CODE'),
+                  _field(
+                    controller: codeController,
+                    hint: 'Enter the code',
+                    icon: Icons.pin_outlined,
+                    keyboardType: TextInputType.number,
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  // NEW PASSWORD
+                  _label('NEW PASSWORD'),
+                  _field(
+                    controller: passwordController,
+                    hint: 'Enter a new password',
+                    icon: Icons.lock_outline_rounded,
+                    obscure: obscurePassword,
+                    onToggle: () {
+                      setState(() {
+                        obscurePassword = !obscurePassword;
+                      });
+                    },
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  const Text(
+                    'At least 8 characters with uppercase, lowercase, '
+                    'a number and a special character.',
+                    style: TextStyle(
+                      color: AppColors.mutedText,
+                      fontSize: 11,
+                      height: 1.4,
+                    ),
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  // CONFIRM PASSWORD
+                  _label('CONFIRM NEW PASSWORD'),
+                  _field(
+                    controller: confirmPasswordController,
+                    hint: 'Confirm your new password',
+                    icon: Icons.lock_outline_rounded,
+                    obscure: obscureConfirmPassword,
+                    onToggle: () {
+                      setState(() {
+                        obscureConfirmPassword = !obscureConfirmPassword;
+                      });
+                    },
+                  ),
+
+                  const SizedBox(height: 30),
+
+                  // UPDATE PASSWORD BUTTON
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: isLoading ? null : _resetPassword,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.roseGold,
+                        foregroundColor: AppColors.background,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: isLoading
+                          ? const SizedBox(
+                              height: 22,
+                              width: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.background,
+                              ),
+                            )
+                          : const Text(
+                              'UPDATE PASSWORD',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 2,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
