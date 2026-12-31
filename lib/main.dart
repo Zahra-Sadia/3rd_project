@@ -7,6 +7,7 @@ import 'screens/auth/welcome_screen.dart';
 import 'screens/onboarding/onboarding_screen.dart';
 import 'screens/splash/splash_screen.dart';
 import 'screens/profile/profile_screen.dart';
+import 'services/theme_controller.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_routes.dart';
 import 'screens/goals/goals_screen.dart';
@@ -19,6 +20,9 @@ Future<void> main() async {
     url: 'https://gxpitopdugqmxnckcwcd.supabase.co',
     publishableKey: 'sb_publishable_xvkOomNXQ4024A1GNPre0A_qG2gCbMh',
   );
+
+  // Load the saved Dark / Light choice.
+  await ThemeController.init();
 
   runApp(const AspireXApp());
 }
@@ -34,6 +38,11 @@ class AspireXApp extends StatelessWidget {
       title: 'Fort Vault',
 
       theme: AppTheme.darkTheme,
+
+      // Switches the whole app between Dark and Light mode.
+      builder: (context, child) =>
+          ThemeFilter(child: child ?? const SizedBox.shrink()),
+      navigatorObservers: [ThemeRouteObserver()],
 
       initialRoute: AppRoutes.splash,
 

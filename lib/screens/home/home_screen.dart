@@ -7,6 +7,7 @@ import '../../constants/app_colors.dart';
 import '../../utils/app_routes.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/bottom_navigation.dart';
+import '../../services/theme_controller.dart';
 import '../../services/guest_session.dart';
 import '../goals/goals_screen.dart';
 import '../budget/set_budget_screen.dart';
@@ -1281,6 +1282,19 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(width: 9),
         Expanded(child: const AppLogo(fontSize: 22, showTagline: false)),
+        // Dark / Light switch: tap to change the whole app.
+        ValueListenableBuilder<bool>(
+          valueListenable: ThemeController.isLight,
+          builder: (context, light, _) => IconButton(
+            tooltip: light ? 'Dark mode' : 'Light mode',
+            onPressed: ThemeController.toggle,
+            icon: Icon(
+              light ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+              color: peach,
+              size: 24,
+            ),
+          ),
+        ),
         GestureDetector(
           onTap: () {
             if (GuestSession.isGuest) {
