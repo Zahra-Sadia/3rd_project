@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/currency_service.dart';
 
 class ExportRow {
   ExportRow({
@@ -74,12 +75,18 @@ class ExportService {
       }
     } catch (_) {}
 
+    // Only three funds exist: Card, Mobile Banking and Cash.
     final accountNames = <String, String>{};
     try {
       for (final a in await _readAll('financial_accounts', userId: user.id)) {
         final id = _pick(a, ['account_id', 'id']);
-        final name = _pick(a, ['account_name', 'name']);
-        if (id != null && name != null) accountNames['$id'] = '$name';
+        if (id == null) continue;
+        final type = '${a['account_type'] ?? ''}';
+        accountNames['$id'] = type == 'card'
+            ? 'Card'
+            : type == 'mobile_banking'
+            ? 'Mobile Banking'
+            : 'Cash';
       }
     } catch (_) {}
 
@@ -103,7 +110,10 @@ class ExportService {
         type: type.contains('income') ? 'Income' : 'Expense',
         category: categoryNames['${r['category_id']}'] ?? '',
         account: accountNames['${r['account_id']}'] ?? '',
-        amount: double.tryParse('${r['amount']}') ?? 0,
+        // Shown in the chosen currency (saved amounts are in BDT).
+        amount: CurrencyService.toDisplay(
+          double.tryParse('${r['amount']}') ?? 0,
+        ),
         note: '${r['description'] ?? ''}',
       );
     }).toList();
@@ -122,7 +132,9 @@ class ExportService {
   }
 
   static Uint8List buildCsv(List<ExportRow> rows) {
-    final sb = StringBuffer('Date,Type,Category,Account,Amount,Note\r\n');
+    final sb = StringBuffer(
+      'Date,Type,Category,Fund,Amount (${CurrencyService.code.value}),Note\r\n',
+    );
     for (final r in rows) {
       sb.write(
         [
@@ -170,8 +182,15 @@ class ExportService {
   static Uint8List buildPdf(List<ExportRow> rows) {
     const pageW = 595.0, pageH = 842.0, margin = 40.0;
     const fs = 9.0, lineH = 15.0;
-    const headers = ['Date', 'Type', 'Category', 'Account', 'Amount', 'Note'];
-    const widths = [58.0, 48.0, 100.0, 100.0, 62.0, 147.0];
+    final headers = [
+      'Date',
+      'Type',
+      'Category',
+      'Fund',
+      'Amount (${CurrencyService.code.value})',
+      'Note',
+    ];
+    const widths = [58.0, 46.0, 96.0, 92.0, 82.0, 135.0];
 
     double income = 0, expense = 0;
     for (final r in rows) {

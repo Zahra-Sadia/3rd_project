@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../widgets/bottom_navigation.dart';
+import '../../services/currency_service.dart';
 
-/// Moves money between two of the user's OWN accounts.
+/// Moves money between two of the user's OWN funds (Card, Mobile Banking, Cash).
 /// It is not counted as income or expense. Pops with `true` when saved.
 class TransferScreen extends StatefulWidget {
   const TransferScreen({super.key});
@@ -27,9 +28,11 @@ class _TransferScreenState extends State<TransferScreen> {
   final amountController = TextEditingController();
   final noteController = TextEditingController();
 
+  static const List<String> funds = ['card', 'mobile_banking', 'cash'];
+
   List<Map<String, dynamic>> accounts = [];
-  String? fromId;
-  String? toId;
+  String? fromFund;
+  String? toFund;
   DateTime selectedDate = DateTime.now();
 
   List<Map<String, dynamic>> transfers = []; // recent transfers
@@ -60,19 +63,7 @@ class _TransferScreenState extends State<TransferScreen> {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
 
-  String _money(double amount) {
-    final fixed = amount == amount.roundToDouble()
-        ? amount.abs().toStringAsFixed(0)
-        : amount.abs().toStringAsFixed(2);
-
-    final parts = fixed.split('.');
-    final whole = parts[0].replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]},',
-    );
-
-    return '${amount < 0 ? '-' : ''}৳$whole${parts.length > 1 ? '.${parts[1]}' : ''}';
-  }
+  String _money(double amount) => CurrencyService.format(amount);
 
   void _message(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -83,40 +74,80 @@ class _TransferScreenState extends State<TransferScreen> {
     return error.toString().replaceFirst('Exception: ', '');
   }
 
-  Map<String, dynamic>? _account(String? id) {
-    if (id == null) return null;
-    return accounts.where((a) => a['id'].toString() == id).firstOrNull;
+  // Any old type that is not Card / Mobile Banking counts as Cash.
+  String _fundOf(Map<String, dynamic> a) {
+    final t = a['account_type']?.toString() ?? '';
+    return funds.contains(t) ? t : 'cash';
   }
 
-  double _balance(String? id) =>
-      (_account(id)?['balance'] as num?)?.toDouble() ?? 0;
+  List<Map<String, dynamic>> _accountsOf(String? fund) =>
+      accounts.where((a) => _fundOf(a) == fund).toList();
 
-  String _currency(String? id) =>
-      _account(id)?['currency']?.toString() ?? 'BDT';
+  double _accBalance(Map<String, dynamic> a) =>
+      (a['balance'] as num?)?.toDouble() ?? 0;
 
-  double get amount => double.tryParse(amountController.text.trim()) ?? 0;
+  // Total money in a fund.
+  double _balance(String? fund) =>
+      _accountsOf(fund).fold<double>(0, (sum, a) => sum + _accBalance(a));
 
-  bool get currenciesMatch => _currency(fromId) == _currency(toId);
+  // The real account that pays: the one with the most money.
+  Map<String, dynamic>? get _fromAccount {
+    final list = _accountsOf(fromFund)
+      ..sort((x, y) => _accBalance(y).compareTo(_accBalance(x)));
+    return list.firstOrNull;
+  }
+
+  // The real account that receives the money.
+  Map<String, dynamic>? get _toAccount => _accountsOf(toFund).firstOrNull;
+
+  String _currency(Map<String, dynamic>? a) =>
+      a?['currency']?.toString() ?? 'BDT';
+
+  // What you type is in the chosen currency; this is the same amount in BDT.
+  double get amount => CurrencyService.parse(amountController.text) ?? 0;
+
+  bool get currenciesMatch => _currency(_fromAccount) == _currency(_toAccount);
 
   // ---------- data ----------
+
+  Future<List<Map<String, dynamic>>> _fetchAccounts(String userId) async {
+    return List<Map<String, dynamic>>.from(
+      await supabase
+          .from('financial_accounts')
+          .select('id, account_name, account_type, balance, currency')
+          .eq('user_id', userId)
+          .order('created_at'),
+    );
+  }
 
   Future<void> _loadAccounts() async {
     try {
       final user = supabase.auth.currentUser;
       if (user == null) throw Exception('Please log in first.');
 
-      final rows = List<Map<String, dynamic>>.from(
-        await supabase
-            .from('financial_accounts')
-            .select('id, account_name, account_type, balance, currency')
-            .eq('user_id', user.id)
-            .order('created_at'),
-      );
+      var rows = await _fetchAccounts(user.id);
+
+      // Make sure Card, Mobile Banking and Cash all exist.
+      bool has(String f) => rows.any((a) => _fundOf(a) == f);
+      final missing = [
+        for (final f in funds)
+          if (!has(f)) f,
+      ];
+      if (missing.isNotEmpty) {
+        await supabase.from('financial_accounts').insert([
+          for (final f in missing)
+            {
+              'user_id': user.id,
+              'account_name': _typeLabel(f),
+              'account_type': f,
+              'balance': 0,
+              'currency': 'BDT',
+            },
+        ]);
+        rows = await _fetchAccounts(user.id);
+      }
 
       if (!mounted) return;
-
-      bool stillThere(String? id) =>
-          id != null && rows.any((a) => a['id'].toString() == id);
 
       await _loadTransfers();
 
@@ -124,14 +155,15 @@ class _TransferScreenState extends State<TransferScreen> {
 
       setState(() {
         accounts = rows;
-        if (!stillThere(fromId)) {
-          fromId = rows.isNotEmpty ? rows[0]['id'].toString() : null;
+
+        // First time: pay from the fund with the most money.
+        if (fromFund == null) {
+          final sorted = [...funds]
+            ..sort((x, y) => _balance(y).compareTo(_balance(x)));
+          fromFund = sorted.first;
         }
-        if (!stillThere(toId) || toId == fromId) {
-          toId = rows
-              .map((a) => a['id'].toString())
-              .where((id) => id != fromId)
-              .firstOrNull;
+        if (toFund == null || toFund == fromFund) {
+          toFund = funds.firstWhere((f) => f != fromFund);
         }
         isLoading = false;
       });
@@ -139,7 +171,7 @@ class _TransferScreenState extends State<TransferScreen> {
       if (!mounted) return;
 
       setState(() => isLoading = false);
-      _message('Could not load your accounts: ${_errorText(e)}');
+      _message('Could not load your funds: ${_errorText(e)}');
     }
   }
 
@@ -174,7 +206,7 @@ class _TransferScreenState extends State<TransferScreen> {
           style: TextStyle(color: Colors.white),
         ),
         content: const Text(
-          'The money goes back to the account it came from.',
+          'The money goes back to the fund it came from.',
           style: TextStyle(color: muted),
         ),
         actions: [
@@ -210,10 +242,10 @@ class _TransferScreenState extends State<TransferScreen> {
     return 'Cash';
   }
 
+  // Transfers are stored by account id; show them as a fund name.
   String _accountLabel(String? id) {
-    final a = _account(id);
-    if (a == null) return 'Account';
-    return '${_typeLabel(a['account_type']?.toString())} · ${a['account_name']}';
+    final a = accounts.where((x) => x['id'].toString() == id).firstOrNull;
+    return a == null ? 'Fund' : _typeLabel(_fundOf(a));
   }
 
   Future<void> _chooseDate() async {
@@ -229,9 +261,9 @@ class _TransferScreenState extends State<TransferScreen> {
 
   void _swap() {
     setState(() {
-      final temp = fromId;
-      fromId = toId;
-      toId = temp;
+      final temp = fromFund;
+      fromFund = toFund;
+      toFund = temp;
     });
   }
 
@@ -239,14 +271,8 @@ class _TransferScreenState extends State<TransferScreen> {
     if (value == null) return;
 
     setState(() {
-      fromId = value;
-
-      if (toId == value) {
-        toId = accounts
-            .map((a) => a['id'].toString())
-            .where((id) => id != value)
-            .firstOrNull;
-      }
+      fromFund = value;
+      if (toFund == value) toFund = funds.firstWhere((f) => f != value);
     });
   }
 
@@ -254,20 +280,22 @@ class _TransferScreenState extends State<TransferScreen> {
     if (value == null) return;
 
     setState(() {
-      toId = value;
-
-      if (fromId == value) {
-        fromId = accounts
-            .map((a) => a['id'].toString())
-            .where((id) => id != value)
-            .firstOrNull;
-      }
+      toFund = value;
+      if (fromFund == value) fromFund = funds.firstWhere((f) => f != value);
     });
   }
 
   Future<void> _save() async {
-    if (fromId == null || toId == null || fromId == toId) {
-      _message('Choose two different accounts.');
+    final from = _fromAccount;
+    final to = _toAccount;
+
+    if (fromFund == null || toFund == null || fromFund == toFund) {
+      _message('Choose two different funds.');
+      return;
+    }
+
+    if (from == null || to == null) {
+      _message('Could not find these funds. Please try again.');
       return;
     }
 
@@ -277,12 +305,20 @@ class _TransferScreenState extends State<TransferScreen> {
     }
 
     if (!currenciesMatch) {
-      _message('Both accounts must use the same currency.');
+      _message('Both funds must use the same currency.');
       return;
     }
 
-    if (amount > _balance(fromId)) {
-      _message('Not enough balance in the source account.');
+    if (amount > _balance(fromFund)) {
+      _message('Not enough balance in the source fund.');
+      return;
+    }
+
+    if (amount > _accBalance(from)) {
+      _message(
+        'Your ${_typeLabel(fromFund)} money is split in more than one '
+        'account. Please transfer ${_money(_accBalance(from))} or less.',
+      );
       return;
     }
 
@@ -292,8 +328,8 @@ class _TransferScreenState extends State<TransferScreen> {
       await supabase.rpc(
         'transfer_between_accounts',
         params: {
-          'p_from_account_id': fromId,
-          'p_to_account_id': toId,
+          'p_from_account_id': from['id'],
+          'p_to_account_id': to['id'],
           'p_amount': amount,
           'p_note': noteController.text.trim().isEmpty
               ? null
@@ -343,18 +379,6 @@ class _TransferScreenState extends State<TransferScreen> {
         ),
         body: isLoading
             ? const Center(child: CircularProgressIndicator(color: peach))
-            : accounts.length < 2
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(28),
-                  child: Text(
-                    'You need at least two accounts to make a transfer.\n'
-                    'Add another account from the Add Income screen first.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: muted, height: 1.6),
-                  ),
-                ),
-              )
             : ListView(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
                 children: [
@@ -372,8 +396,8 @@ class _TransferScreenState extends State<TransferScreen> {
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Move money between your own accounts. A transfer '
-                            'is not counted as income or expense.',
+                            'Move money between Card, Mobile Banking and Cash. '
+                            'A transfer is not counted as income or expense.',
                             style: TextStyle(
                               color: muted,
                               fontSize: 12,
@@ -387,10 +411,10 @@ class _TransferScreenState extends State<TransferScreen> {
 
                   const SizedBox(height: 22),
                   _label('From'),
-                  _accountDropdown(fromId, _onFromChanged),
+                  _fundDropdown(fromFund, _onFromChanged),
                   const SizedBox(height: 6),
                   Text(
-                    'Available: ${_money(_balance(fromId))}',
+                    'Available: ${_money(_balance(fromFund))}',
                     style: const TextStyle(color: muted, fontSize: 11.5),
                   ),
 
@@ -417,10 +441,10 @@ class _TransferScreenState extends State<TransferScreen> {
                   const SizedBox(height: 10),
 
                   _label('To'),
-                  _accountDropdown(toId, _onToChanged),
+                  _fundDropdown(toFund, _onToChanged),
                   const SizedBox(height: 6),
                   Text(
-                    'Current: ${_money(_balance(toId))}',
+                    'Current: ${_money(_balance(toFund))}',
                     style: const TextStyle(color: muted, fontSize: 11.5),
                   ),
 
@@ -433,7 +457,7 @@ class _TransferScreenState extends State<TransferScreen> {
                     ),
                     style: const TextStyle(color: Colors.white, fontSize: 18),
                     decoration: _decoration('Enter amount').copyWith(
-                      prefixText: '৳ ',
+                      prefixText: '${CurrencyService.symbol} ',
                       prefixStyle: const TextStyle(color: peach, fontSize: 18),
                     ),
                   ),
@@ -442,10 +466,8 @@ class _TransferScreenState extends State<TransferScreen> {
                     child: TextButton(
                       style: TextButton.styleFrom(foregroundColor: peach),
                       onPressed: () {
-                        final full = _balance(fromId);
-                        amountController.text = full == full.roundToDouble()
-                            ? full.toStringAsFixed(0)
-                            : full.toStringAsFixed(2);
+                        final full = _balance(fromFund);
+                        amountController.text = CurrencyService.inputText(full);
                       },
                       child: const Text('Transfer full balance'),
                     ),
@@ -455,7 +477,7 @@ class _TransferScreenState extends State<TransferScreen> {
                     const Padding(
                       padding: EdgeInsets.only(bottom: 10),
                       child: Text(
-                        'These accounts use different currencies, so money '
+                        'These funds use different currencies, so money '
                         'cannot be moved between them.',
                         style: TextStyle(color: red, fontSize: 12, height: 1.5),
                       ),
@@ -620,7 +642,7 @@ class _TransferScreenState extends State<TransferScreen> {
   }
 
   Widget _afterTransferPreview() {
-    final enough = amount <= _balance(fromId);
+    final enough = amount <= _balance(fromFund);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -633,13 +655,13 @@ class _TransferScreenState extends State<TransferScreen> {
           ? Column(
               children: [
                 _previewRow(
-                  _account(fromId)?['account_name']?.toString() ?? 'From',
-                  _money(_balance(fromId) - amount),
+                  _typeLabel(fromFund),
+                  _money(_balance(fromFund) - amount),
                 ),
                 const SizedBox(height: 6),
                 _previewRow(
-                  _account(toId)?['account_name']?.toString() ?? 'To',
-                  _money(_balance(toId) + amount),
+                  _typeLabel(toFund),
+                  _money(_balance(toFund) + amount),
                 ),
               ],
             )
@@ -671,22 +693,23 @@ class _TransferScreenState extends State<TransferScreen> {
     );
   }
 
-  Widget _accountDropdown(String? value, ValueChanged<String?> onChanged) {
+  Widget _fundDropdown(String? value, ValueChanged<String?> onChanged) {
     return DropdownButtonFormField<String>(
       value: value,
       isExpanded: true,
       dropdownColor: cardLight,
       style: const TextStyle(color: Colors.white),
-      decoration: _decoration('Select account'),
-      items: accounts.map((account) {
-        return DropdownMenuItem<String>(
-          value: account['id'].toString(),
-          child: Text(
-            account['account_name']?.toString() ?? 'Account',
-            overflow: TextOverflow.ellipsis,
+      decoration: _decoration('Select fund'),
+      items: [
+        for (final f in funds)
+          DropdownMenuItem<String>(
+            value: f,
+            child: Text(
+              '${_typeLabel(f)}  ·  ${_money(_balance(f))}',
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-        );
-      }).toList(),
+      ],
       onChanged: onChanged,
     );
   }

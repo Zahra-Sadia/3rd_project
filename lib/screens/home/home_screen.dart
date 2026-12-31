@@ -9,11 +9,11 @@ import '../../widgets/app_logo.dart';
 import '../../widgets/bottom_navigation.dart';
 import '../../services/guest_session.dart';
 import '../goals/goals_screen.dart';
-import '../income/income_screen.dart';
 import '../budget/set_budget_screen.dart';
 import '../loans/loans_screen.dart';
 import '../categories/category_helpers.dart';
 import '../transactions/transaction_history_screen.dart';
+import '../../services/currency_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -42,7 +42,6 @@ class _HomeScreenState extends State<HomeScreen> {
   // amount, record_date, category_id).
   static const String _recordsTable = 'income_expense_records';
 
-  String selectedCurrency = 'BDT';
   List<Map<String, dynamic>> accounts = [];
   List<Map<String, dynamic>> expenseCategories = [];
 
@@ -95,6 +94,12 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadDashboardData();
     BottomNavigation.homeRefresh.addListener(_onHomeRefresh);
+    CurrencyService.tick.addListener(_onCurrencyChanged);
+  }
+
+  // The currency (or its rate) changed: redraw every amount.
+  void _onCurrencyChanged() {
+    if (mounted) setState(() {});
   }
 
   // The shared bottom bar asks Home to reload when you come back to it.
@@ -105,6 +110,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     BottomNavigation.homeRefresh.removeListener(_onHomeRefresh);
+    CurrencyService.tick.removeListener(_onCurrencyChanged);
     super.dispose();
   }
 
@@ -463,27 +469,23 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     final isToday = _breakdownLabel() == 'Today';
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: border.withOpacity(.7)),
-      ),
+    return _GlowCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      borderColor: border.withOpacity(.7),
+      glowA: roseDeep,
+      glowB: const Color(0xFF8E5F8F),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.pie_chart_outline, color: peach, size: 18),
-              const SizedBox(width: 8),
               const Expanded(
                 child: Text(
                   'Expense Breakdown',
                   style: TextStyle(
                     color: AppColors.primaryText,
                     fontWeight: FontWeight.bold,
-                    fontSize: 14,
+                    fontSize: 15,
                   ),
                 ),
               ),
@@ -524,46 +526,54 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           else ...[
             Center(
-              child: SizedBox(
-                width: 150,
-                height: 150,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CustomPaint(
-                      size: const Size(150, 150),
-                      painter: _DonutPainter(
-                        values: [
-                          for (final g in breakdownGroups) g['total'] as double,
-                        ],
-                        colors: [
-                          for (final g in breakdownGroups) g['paint'] as Color,
-                        ],
-                      ),
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final ring = math.min(box.maxWidth, 300.0);
+                  return SizedBox(
+                    width: ring,
+                    height: ring,
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        const Text(
-                          'Spent',
-                          style: TextStyle(color: muted, fontSize: 10.5),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          money(total),
-                          style: const TextStyle(
-                            color: AppColors.primaryText,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                        CustomPaint(
+                          size: Size(ring, ring),
+                          painter: _RingPainter(
+                            values: [
+                              for (final g in breakdownGroups)
+                                g['total'] as double,
+                            ],
+                            colors: [
+                              for (final g in breakdownGroups)
+                                g['paint'] as Color,
+                            ],
+                            stroke: 7,
                           ),
+                        ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'Spent',
+                              style: TextStyle(color: muted, fontSize: 12),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              money(total),
+                              style: const TextStyle(
+                                color: AppColors.primaryText,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             for (final g in breakdownGroups) _breakdownRow(g, total),
           ],
         ],
@@ -587,48 +597,48 @@ class _HomeScreenState extends State<HomeScreen> {
             open ? expandedGroups.remove(name) : expandedGroups.add(name);
           }),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
             child: Row(
               children: [
                 Container(
-                  width: 28,
-                  height: 28,
+                  width: 11,
+                  height: 11,
                   decoration: BoxDecoration(
-                    color: color.withOpacity(.16),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    categoryIconFor(group['icon']),
                     color: color,
-                    size: 16,
+                    shape: BoxShape.circle,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 14),
                 Expanded(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.primaryText,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${money(amount)} · ${items.length} '
+                        '${items.length == 1 ? 'item' : 'items'}',
+                        style: const TextStyle(color: muted, fontSize: 11.5),
+                      ),
+                    ],
                   ),
                 ),
                 Text(
                   '${percent.toStringAsFixed(percent == percent.roundToDouble() ? 0 : 1)}%',
-                  style: const TextStyle(color: muted, fontSize: 11.5),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  money(amount),
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
+                  style: const TextStyle(
+                    color: AppColors.primaryText,
+                    fontSize: 14,
                   ),
                 ),
+                const SizedBox(width: 2),
                 Icon(
                   open ? Icons.expand_less : Icons.expand_more,
                   color: muted,
@@ -641,7 +651,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (open)
           for (final item in items)
             Padding(
-              padding: const EdgeInsets.fromLTRB(40, 2, 20, 6),
+              padding: const EdgeInsets.fromLTRB(25, 2, 20, 8),
               child: Row(
                 children: [
                   Expanded(
@@ -651,13 +661,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white70,
-                        fontSize: 11.5,
+                        fontSize: 12,
                       ),
                     ),
                   ),
                   Text(
                     money(item['amount'] as double),
-                    style: const TextStyle(color: muted, fontSize: 11.5),
+                    style: const TextStyle(color: muted, fontSize: 12),
                   ),
                 ],
               ),
@@ -706,7 +716,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // True when the month shown is this month (the next arrow is then off).
+  bool get _summaryIsCurrentMonth {
+    final now = DateTime.now();
+    return summaryMonth.year == now.year && summaryMonth.month == now.month;
+  }
+
   Future<void> _changeSummaryMonth(int step) async {
+    // Old months are fine, but never go past the current month.
+    if (step > 0 && _summaryIsCurrentMonth) return;
+
     setState(() {
       summaryMonth = DateTime(summaryMonth.year, summaryMonth.month + step, 1);
     });
@@ -929,55 +948,10 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'User';
   }
 
-  final Map<String, double> exchangeRates = {
-    'BDT': 1.0,
-    'USD': 0.0082,
-    'EUR': 0.0070,
-    'GBP': 0.0061,
-    'INR': 0.72,
-    'AED': 0.030,
-    'SAR': 0.031,
-    'CAD': 0.011,
-    'AUD': 0.013,
-    'CNY': 0.059,
-    'JPY': 1.21,
-    'CHF': 0.0057,
-  };
-
-  final Map<String, String> currencySymbols = {
-    'BDT': '৳',
-    'USD': '\$',
-    'EUR': '€',
-    'GBP': '£',
-    'INR': '₹',
-    'AED': 'د.إ',
-    'SAR': '﷼',
-    'CAD': 'C\$',
-    'AUD': 'A\$',
-    'CNY': '¥',
-    'JPY': '¥',
-    'CHF': 'CHF ',
-  };
-
-  double convert(double amount) =>
-      amount * (exchangeRates[selectedCurrency] ?? 1);
+  // Amounts are saved in BDT and shown in the chosen currency.
   String money(double amount, {bool decimals = false}) {
-    if (hideBalances) return '${currencySymbols[selectedCurrency] ?? '৳'}••••';
-    final value = convert(amount);
-    final formatted = decimals
-        ? value.abs().toStringAsFixed(2)
-        : value
-              .abs()
-              .toStringAsFixed(0)
-              .replaceAllMapped(
-                RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-                (match) => '${match[1]},',
-              );
-    final sign =
-        value < 0 && double.tryParse(formatted.replaceAll(',', '')) != 0
-        ? '-'
-        : '';
-    return '$sign${currencySymbols[selectedCurrency] ?? '৳'}$formatted';
+    if (hideBalances) return '${CurrencyService.symbol}••••';
+    return CurrencyService.format(amount, decimals: decimals, compact: true);
   }
 
   // Goals shows the same bottom bar; a tap there returns the tab number.
@@ -1087,7 +1061,7 @@ class _HomeScreenState extends State<HomeScreen> {
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           style: const TextStyle(color: AppColors.primaryText),
           decoration: InputDecoration(
-            labelText: 'Amount (BDT)',
+            labelText: 'Amount (${CurrencyService.code.value})',
             labelStyle: const TextStyle(color: muted),
             enabledBorder: const UnderlineInputBorder(
               borderSide: BorderSide(color: peach),
@@ -1171,9 +1145,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (GuestSession.isGuest)
                   _guestCard()
                 else if (dataError != null)
-                  _errorCard()
-                else if (!isLoadingData && accounts.isEmpty)
-                  _firstAccountCard(),
+                  _errorCard(),
                 const SizedBox(height: 12),
                 _quickActions(),
                 const SizedBox(height: 14),
@@ -1194,7 +1166,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Eye-catching currency picker (shown next to the user's name).
   Widget _currencyButton() {
-    final symbol = (currencySymbols[selectedCurrency] ?? '৳').trim();
+    final symbol = CurrencyService.symbol.trim();
     return PopupMenuButton<String>(
       tooltip: 'Change currency',
       color: cardLight,
@@ -1203,8 +1175,8 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: peach.withOpacity(.35)),
       ),
-      onSelected: (value) => setState(() => selectedCurrency = value),
-      itemBuilder: (context) => currencySymbols.entries
+      onSelected: (value) => CurrencyService.select(value),
+      itemBuilder: (context) => CurrencyService.symbols.entries
           .map(
             (e) => PopupMenuItem<String>(
               value: e.key,
@@ -1223,10 +1195,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text(
                     e.key,
                     style: TextStyle(
-                      color: e.key == selectedCurrency
+                      color: e.key == CurrencyService.code.value
                           ? peach
                           : AppColors.primaryText,
-                      fontWeight: e.key == selectedCurrency
+                      fontWeight: e.key == CurrencyService.code.value
                           ? FontWeight.w700
                           : FontWeight.w400,
                     ),
@@ -1278,7 +1250,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 7),
             Text(
-              selectedCurrency,
+              CurrencyService.code.value,
               style: const TextStyle(
                 color: AppColors.primaryText,
                 fontSize: 12.5,
@@ -1430,78 +1402,6 @@ class _HomeScreenState extends State<HomeScreen> {
             child: const Text(
               'Try again',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _firstAccountCard() {
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: peach.withOpacity(.4)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: peach.withOpacity(.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.account_balance_wallet_outlined,
-              color: peach,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Add your first account',
-                  style: TextStyle(
-                    color: AppColors.primaryText,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  'Cash, card or mobile money. Your balance and charts start from here.',
-                  style: TextStyle(color: muted, fontSize: 11.5, height: 1.4),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          ElevatedButton(
-            onPressed: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const IncomeScreen()),
-              );
-              if (mounted) await _loadDashboardData();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: peach,
-              foregroundColor: background,
-              minimumSize: const Size(64, 44),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text(
-              'Add',
-              style: TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
         ],
@@ -1661,10 +1561,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               InkWell(
-                onTap: () => _changeSummaryMonth(1),
-                child: const Padding(
-                  padding: EdgeInsets.all(3),
-                  child: Icon(Icons.chevron_right, color: peach, size: 18),
+                onTap: _summaryIsCurrentMonth
+                    ? null
+                    : () => _changeSummaryMonth(1),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Icon(
+                    Icons.chevron_right,
+                    color: _summaryIsCurrentMonth ? border : peach,
+                    size: 18,
+                  ),
                 ),
               ),
             ],
@@ -2075,39 +1981,36 @@ class _HomeScreenState extends State<HomeScreen> {
       chartColors.add(green);
     }
 
-    final spentPercent = actualIncome > 0
-        ? actualExpense / actualIncome * 100
+    final leftPercent = actualIncome > 0
+        ? (leftover / actualIncome * 100).clamp(0, 100).toDouble()
         : 0.0;
+    final overSpent = actualIncome > 0 && leftover < 0;
 
     final hasData = actualIncome > 0 || actualExpense > 0;
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: peach.withOpacity(.4)),
-        boxShadow: [
-          BoxShadow(
-            color: peach.withOpacity(.14),
-            blurRadius: 22,
-            spreadRadius: 1,
-          ),
-        ],
-      ),
+    return _GlowCard(
+      padding: const EdgeInsets.all(16),
+      borderColor: peach.withOpacity(.4),
+      glowA: roseDeep,
+      glowB: const Color(0xFF8E5F8F),
+      shadows: [
+        BoxShadow(
+          color: peach.withOpacity(.14),
+          blurRadius: 22,
+          spreadRadius: 1,
+        ),
+      ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.pie_chart_outline, color: peach, size: 17),
-              const SizedBox(width: 7),
               const Expanded(
                 child: Text(
                   'Spending Overview',
                   style: TextStyle(
                     color: AppColors.primaryText,
-                    fontSize: 13,
+                    fontSize: 16,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -2116,14 +2019,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
 
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
 
           Text(
             _overviewLabel,
-            style: const TextStyle(color: muted, fontSize: 10),
+            style: const TextStyle(color: muted, fontSize: 11),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           if (!hasData)
             SizedBox(
@@ -2142,133 +2045,157 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             )
-          else
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: 155,
-                  height: 155,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      CustomPaint(
-                        size: const Size(155, 155),
-                        painter: _DonutPainter(
-                          values: chartValues,
-                          colors: chartColors,
-                        ),
-                      ),
-
-                      SizedBox(
-                        width: 96,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              'Total Income',
-                              style: TextStyle(color: muted, fontSize: 10),
+          else ...[
+            Center(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final ring = math.min(box.maxWidth, 300.0);
+                  return SizedBox(
+                    width: ring,
+                    height: ring,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // Thin dotted circle inside the ring.
+                        SizedBox(
+                          width: ring * .81,
+                          height: ring * .81,
+                          child: CustomPaint(
+                            painter: _DottedCirclePainter(
+                              color: border.withOpacity(.9),
                             ),
-
-                            const SizedBox(height: 4),
-
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                money(actualIncome),
-                                style: const TextStyle(
-                                  color: peachLight,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        CustomPaint(
+                          size: Size(ring, ring),
+                          painter: _RingPainter(
+                            values: chartValues,
+                            colors: chartColors,
+                            stroke: 7,
+                            gap: 0.0,
+                          ),
+                        ),
+                        SizedBox(
+                          width: 130,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Total Income',
+                                style: TextStyle(color: muted, fontSize: 12),
+                              ),
+                              const SizedBox(height: 4),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  money(actualIncome),
+                                  style: const TextStyle(
+                                    color: AppColors.primaryText,
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
-                            ),
-
-                            const SizedBox(height: 3),
-
-                            Text(
-                              actualIncome > 0
-                                  ? '${spentPercent.toStringAsFixed(0)}% spent'
-                                  : 'No income yet',
-                              style: TextStyle(
-                                color: spentPercent > 100 ? red : muted,
-                                fontSize: 9.5,
+                              const SizedBox(height: 4),
+                              Text(
+                                actualIncome <= 0
+                                    ? 'No income yet'
+                                    : overSpent
+                                    ? 'Over by ${money(-leftover)}'
+                                    : '${leftPercent.toStringAsFixed(0)}% left',
+                                style: TextStyle(
+                                  color: actualIncome <= 0
+                                      ? muted
+                                      : overSpent
+                                      ? red
+                                      : green,
+                                  fontSize: 12,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(width: 12),
-
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (actualExpense > 0)
-                        _legendRow('Spent', actualExpense, ashy),
-
-                      if (leftover > 0)
-                        _legendRow('Left to spend', leftover, green),
-                    ],
-                  ),
-                ),
-              ],
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
 
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
 
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: cardLight,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Total Income',
-                      style: TextStyle(color: muted, fontSize: 10),
-                    ),
-
-                    Text(
-                      money(actualIncome),
-                      style: const TextStyle(
-                        color: green,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 8),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Total Actual Expenses',
-                      style: TextStyle(color: muted, fontSize: 10),
-                    ),
-
-                    Text(
-                      money(actualExpense),
-                      style: const TextStyle(
-                        color: peach,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
+                if (leftover > 0) ...[
+                  _legendDot(green),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Left ${money(leftover)}',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                  const SizedBox(width: 18),
+                ],
+                if (actualExpense > 0) ...[
+                  _legendDot(ashy),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Spent ${money(actualExpense)}',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
               ],
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          Row(
+            children: [
+              Expanded(
+                child: _summaryTile('Total Income', money(actualIncome), green),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _summaryTile('Expenses', money(actualExpense), peach),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendDot(Color color) {
+    return Container(
+      width: 9,
+      height: 9,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
+
+  Widget _summaryTile(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: cardLight,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(color: muted, fontSize: 11)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                color: color,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],
@@ -2314,46 +2241,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
-  Widget _legendRow(String name, double amount, Color color) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-
-          const SizedBox(width: 6),
-
-          Expanded(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70, fontSize: 10),
-            ),
-          ),
-
-          const SizedBox(width: 4),
-
-          Text(
-            money(amount),
-            style: const TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 9,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-// Line of the balance through this month, drawn from real values
 class _TrendPainter extends CustomPainter {
   final List<double> values;
   final Color color;
@@ -2419,55 +2308,232 @@ class _TrendPainter extends CustomPainter {
   bool shouldRepaint(covariant _TrendPainter oldDelegate) => true;
 }
 
-class _DonutPainter extends CustomPainter {
-  final List<double> values;
-  final List<Color> colors;
-  _DonutPainter({
-    this.values = const [32, 18, 15, 12, 23],
-    this.colors = const [
-      Color(0xFF4D9D8B),
-      Color(0xFF6198E7),
-      Color(0xFFE36A78),
-      Color(0xFFE5B75D),
-      Color(0xFF9B6CD0),
-    ],
+// Card with a soft glow and wave background (rose-gold, green and plum).
+class _GlowCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsets padding;
+  final Color borderColor;
+  final Color glowA;
+  final Color glowB;
+  final List<BoxShadow> shadows;
+
+  const _GlowCard({
+    required this.child,
+    required this.padding,
+    required this.borderColor,
+    required this.glowA,
+    required this.glowB,
+    this.shadows = const [],
   });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(18);
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: borderColor),
+        boxShadow: shadows,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(17),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _BackdropPainter(glowA: glowA, glowB: glowB),
+              ),
+            ),
+            Padding(padding: padding, child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BackdropPainter extends CustomPainter {
+  final Color glowA;
+  final Color glowB;
+
+  const _BackdropPainter({required this.glowA, required this.glowB});
+
   @override
   void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
     final rect = Offset.zero & size;
-    if (values.isEmpty || values.every((v) => v <= 0)) {
-      canvas.drawArc(
-        rect.deflate(4),
-        0,
-        math.pi * 2,
-        false,
+
+    // Base: dark, slightly lighter at the top-left.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF161A22), Color(0xFF0D1016)],
+        ).createShader(rect),
+    );
+
+    // Soft glow, top-left.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment.topLeft,
+          radius: .9,
+          colors: [glowB.withOpacity(.13), glowB.withOpacity(0)],
+        ).createShader(rect),
+    );
+
+    // Soft glow, bottom-right.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment.bottomRight,
+          radius: .9,
+          colors: [glowA.withOpacity(.20), glowA.withOpacity(0)],
+        ).createShader(rect),
+    );
+
+    // Two soft waves at the bottom.
+    final waveA = Path()
+      ..moveTo(0, h * .66)
+      ..cubicTo(w * .30, h * .52, w * .58, h * .86, w, h * .62)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(
+      waveA,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [glowA.withOpacity(.16), glowA.withOpacity(.02)],
+        ).createShader(rect),
+    );
+
+    final waveB = Path()
+      ..moveTo(0, h * .84)
+      ..cubicTo(w * .35, h * .72, w * .66, h * .98, w, h * .80)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(waveB, Paint()..color = glowA.withOpacity(.10));
+
+    // One thin light line along the first wave.
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * .66)
+        ..cubicTo(w * .30, h * .52, w * .58, h * .86, w, h * .62),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = glowA.withOpacity(.18),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// Thin ring with rounded ends. Small gaps split
+// the parts. Used by Spending Overview and Expense Breakdown.
+class _RingPainter extends CustomPainter {
+  final List<double> values;
+  final List<Color> colors;
+  final double stroke;
+  final double gap; // space between parts, in radians
+
+  const _RingPainter({
+    required this.values,
+    required this.colors,
+    this.stroke = 7,
+    this.gap = .035,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.width / 2 - stroke / 2 - 4;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final total = values.fold<double>(0, (sum, v) => sum + (v > 0 ? v : 0));
+
+    if (total <= 0) {
+      canvas.drawCircle(
+        center,
+        radius,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 15
+          ..strokeWidth = stroke
           ..color = const Color(0xFF2E282B),
       );
       return;
     }
+
+    final parts = [
+      for (var i = 0; i < values.length; i++)
+        if (values[i] > 0) i,
+    ];
+    final single = parts.length == 1;
+    final capAngle = stroke / radius; // angle taken by both rounded ends
     var start = -math.pi / 2;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 15;
-    final total = values.fold<double>(0, (sum, value) => sum + value);
-    for (int i = 0; i < values.length; i++) {
+
+    for (final i in parts) {
       final sweep = math.pi * 2 * values[i] / total;
-      canvas.drawArc(
-        rect.deflate(4),
-        start,
-        sweep - .025,
-        false,
-        paint..color = colors[i % colors.length],
-      );
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..color = colors[i % colors.length];
+
+      if (single) {
+        canvas.drawArc(rect, start, math.pi * 2, false, paint);
+      } else {
+        // Very small parts still get a visible dot (never 0 length).
+        var visible = sweep - gap - capAngle;
+        if (visible < 0.004) visible = 0.004;
+        canvas.drawArc(
+          rect,
+          start + (sweep - visible) / 2,
+          visible,
+          false,
+          paint,
+        );
+      }
       start += sweep;
     }
   }
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+// Thin dotted circle drawn inside the Spending Overview ring.
+class _DottedCirclePainter extends CustomPainter {
+  final Color color;
+  const _DottedCirclePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()..addOval(Offset.zero & size);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final metric in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        canvas.drawPath(metric.extractPath(d, d + 2), paint);
+        d += 6;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _DashedBorderPainter extends CustomPainter {

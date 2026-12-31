@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../constants/app_colors.dart';
 import '../../widgets/app_logo.dart';
+import '../../services/currency_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -81,12 +83,27 @@ class _SplashScreenState extends State<SplashScreen>
 
     _intro.forward();
 
-    _timer = Timer(const Duration(seconds: 3), () {
+    // Load the saved currency (and fresh rates) while the splash is showing.
+    CurrencyService.init();
+
+    _timer = Timer(const Duration(seconds: 3), () async {
+      final auth = Supabase.instance.client.auth;
+
+      // "Remember me" from the Login screen. If it was never saved (older
+      // logins), the user stays logged in.
+      final prefs = await SharedPreferences.getInstance();
+      final remember = prefs.getBool('remember_me') ?? true;
+
+      // A saved login but "Remember me" was off: log out now.
+      if (auth.currentSession != null && !remember) {
+        await auth.signOut();
+      }
+
       if (!mounted) return;
 
-      // Already logged in? Go straight to Home. The login stays saved on
-      // the phone until the user taps Logout in More.
-      final loggedIn = Supabase.instance.client.auth.currentSession != null;
+      // Still logged in? Go straight to Home. The login stays saved on the
+      // phone until the user taps Logout in More.
+      final loggedIn = auth.currentSession != null;
 
       Navigator.pushReplacementNamed(
         context,

@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../categories/category_helpers.dart';
+import '../../services/currency_service.dart';
 
 /// One simple screen used for BOTH "Add Income" and "Add Expense".
 /// - Everything saved here is real (actual) money.
-/// - The money goes into one of your accounts (Card / Cash / Mobile Banking).
-/// - You can create a new account right here ("+ New account").
+/// - The money goes into one of three funds: Card, Mobile Banking or Cash.
 class SimpleEntryScreen extends StatefulWidget {
   final bool isIncome;
 
@@ -34,7 +34,8 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
   static const Color red = Color(0xFFE58B83);
 
   static const String recordsTable = 'income_expense_records';
-  static const String newAccountValue = '__new__';
+  // The only three funds. Each one is made automatically if it is missing.
+  static const List<String> fundTypes = ['card', 'mobile_banking', 'cash'];
 
   final supabase = Supabase.instance.client;
 
@@ -45,7 +46,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
   List<Map<String, dynamic>> records = [];
   List<Map<String, dynamic>> categories = [];
 
-  String? selectedAccountId;
+  String selectedType = 'card';
   String? selectedCategoryId;
   DateTime selectedDate = DateTime.now();
 
@@ -74,17 +75,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
   String _key(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  String _money(double v) {
-    final fixed = v == v.roundToDouble()
-        ? v.toStringAsFixed(0)
-        : v.toStringAsFixed(2);
-    final parts = fixed.split('.');
-    final whole = parts[0].replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (m) => ',',
-    );
-    return '৳$whole${parts.length > 1 ? '.${parts[1]}' : ''}';
-  }
+  String _money(double v) => CurrencyService.format(v);
 
   void _message(String text) {
     if (!mounted) return;
@@ -106,30 +97,73 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     if (mounted) setState(() => isLoading = false);
   }
 
+  Future<List<Map<String, dynamic>>> _fetchAccounts(String userId) async {
+    final rows = await supabase
+        .from('financial_accounts')
+        .select('id, account_name, account_type, balance')
+        .eq('user_id', userId)
+        .order('created_at');
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  // Any old account type that is not Card / Mobile Banking counts as Cash.
+  String _typeOf(Map<String, dynamic> a) {
+    final t = a['account_type']?.toString() ?? '';
+    return fundTypes.contains(t) ? t : 'cash';
+  }
+
   Future<void> _loadAccounts() async {
     try {
       final user = supabase.auth.currentUser;
       if (user == null) return;
 
-      final rows = await supabase
-          .from('financial_accounts')
-          .select('id, account_name, account_type, balance')
-          .eq('user_id', user.id)
-          .order('created_at');
+      var rows = await _fetchAccounts(user.id);
 
-      accounts = List<Map<String, dynamic>>.from(rows);
-
-      final stillThere = accounts.any(
-        (a) => a['id'].toString() == selectedAccountId,
-      );
-      if (!stillThere) {
-        selectedAccountId = accounts.isEmpty
-            ? null
-            : accounts.first['id'].toString();
+      // Make sure Card, Mobile Banking and Cash all exist.
+      final missing = [
+        for (final t in fundTypes)
+          if (!rows.any((a) => _typeOf(a) == t)) t,
+      ];
+      if (missing.isNotEmpty) {
+        await supabase.from('financial_accounts').insert([
+          for (final t in missing)
+            {
+              'user_id': user.id,
+              'account_name': _typeName(t),
+              'account_type': t,
+              'balance': 0,
+              'currency': 'BDT',
+            },
+        ]);
+        rows = await _fetchAccounts(user.id);
       }
+
+      accounts = rows;
     } catch (e) {
       _message('Could not load your accounts.');
     }
+  }
+
+  double _balanceOfType(String type) => accounts
+      .where((a) => _typeOf(a) == type)
+      .fold<double>(
+        0,
+        (sum, a) => sum + ((a['balance'] as num?)?.toDouble() ?? 0),
+      );
+
+  // The real account that receives (or pays) the money for a fund.
+  // If you have more than one account of a type, an expense uses one that has
+  // enough balance.
+  String? _accountIdFor(String type, double amount) {
+    final list = accounts.where((a) => _typeOf(a) == type).toList();
+    if (list.isEmpty) return null;
+    if (widget.isIncome) return list.first['id'].toString();
+
+    double bal(Map<String, dynamic> a) =>
+        (a['balance'] as num?)?.toDouble() ?? 0;
+    list.sort((x, y) => bal(y).compareTo(bal(x)));
+    final enough = list.where((a) => bal(a) >= amount);
+    return (enough.isNotEmpty ? enough.first : list.first)['id'].toString();
   }
 
   Future<void> _loadCategories() async {
@@ -251,14 +285,15 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
   // ---------- saving ----------
 
   Future<void> _save() async {
-    final amount = double.tryParse(amountController.text.trim());
+    final amount = CurrencyService.parse(amountController.text);
 
     if (amount == null || amount <= 0) {
       _message('Enter a valid amount.');
       return;
     }
-    if (selectedAccountId == null) {
-      _message('Choose an account first, or create a new one.');
+    final accountId = _accountIdFor(selectedType, amount);
+    if (accountId == null) {
+      _message('Could not find this fund. Please try again.');
       return;
     }
 
@@ -268,7 +303,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       await supabase.rpc(
         'add_income_expense_record',
         params: {
-          'p_account_id': selectedAccountId,
+          'p_account_id': accountId,
           'p_category_id': widget.isIncome ? null : selectedCategoryId,
           'p_record_type': recordType,
           'p_amount': amount,
@@ -297,7 +332,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       final text = e.toString();
       _message(
         text.contains('balance')
-            ? 'Not enough balance in this account.'
+            ? 'Not enough balance in this fund.'
             : 'Could not save. Please try again.',
       );
     } finally {
@@ -336,101 +371,6 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       ),
     );
     if (picked != null) setState(() => selectedDate = picked);
-  }
-
-  // ---------- create a new account (merged "My Funds") ----------
-
-  Future<void> _createAccount() async {
-    final nameController = TextEditingController();
-    String type = 'cash';
-
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          backgroundColor: cardLight,
-          title: const Text(
-            'New account',
-            style: TextStyle(color: Colors.white),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                style: const TextStyle(color: Colors.white),
-                decoration: _inputDecoration('Name (e.g. My wallet, bKash)'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: type,
-                dropdownColor: cardLight,
-                style: const TextStyle(color: Colors.white),
-                decoration: _inputDecoration('Type'),
-                items: const [
-                  DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                  DropdownMenuItem(value: 'card', child: Text('Card')),
-                  DropdownMenuItem(
-                    value: 'mobile_banking',
-                    child: Text('Mobile Banking'),
-                  ),
-                ],
-                onChanged: (v) => setDialog(() => type = v ?? 'cash'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel', style: TextStyle(color: muted)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: peach,
-                foregroundColor: background,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Create'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    final name = nameController.text.trim();
-
-    if (created != true) {
-      setState(() {}); // put the dropdown back on a real account
-      return;
-    }
-    if (name.isEmpty) {
-      _message('Please type a name for the account.');
-      setState(() {});
-      return;
-    }
-
-    try {
-      final user = supabase.auth.currentUser;
-      if (user == null) return;
-
-      final row = await supabase
-          .from('financial_accounts')
-          .insert({
-            'user_id': user.id,
-            'account_name': name,
-            'account_type': type,
-            'balance': 0,
-            'currency': 'BDT',
-          })
-          .select('id')
-          .single();
-
-      await _loadAccounts();
-      selectedAccountId = row['id'].toString();
-      if (mounted) setState(() {});
-    } catch (e) {
-      _message('Could not create the account.');
-    }
   }
 
   InputDecoration _inputDecoration(String label) {
@@ -513,53 +453,11 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
     return 'Cash';
   }
 
-  Future<void> _deleteAccount(Map<String, dynamic> account) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: cardLight,
-        title: const Text(
-          'Delete this account?',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: Text(
-          '"${account['account_name']}" and ALL income and expense records '
-          'saved in it will be deleted. This cannot be undone.',
-          style: const TextStyle(color: muted),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: muted)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete', style: TextStyle(color: red)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
-
-    try {
-      await supabase
-          .from('financial_accounts')
-          .delete()
-          .eq('id', account['id']);
-      await _loadAccounts();
-      await _loadRecords();
-      if (mounted) setState(() {});
-    } catch (e) {
-      _message('Could not delete this account.');
-    }
-  }
-
-  // Compact "My funds": one header line + a sideways row of small account
-  // chips. Tap a chip to pick it, hold a chip to delete that account.
+  // "My funds": total, and three fixed boxes (Card, Mobile Banking, Cash).
+  // Tap a box to choose where the money goes.
   Widget _fundsSection() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF33252A), Color(0xFF0E0F13)],
@@ -570,157 +468,104 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'MY FUNDS · ${accounts.length} '
-                      '${accounts.length == 1 ? 'account' : 'accounts'}',
-                      style: const TextStyle(
-                        color: muted,
-                        letterSpacing: 1,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        _money(totalBalance),
-                        style: const TextStyle(
-                          color: Color(0xFFF2B8AE),
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          const Text(
+            'MY FUNDS',
+            style: TextStyle(
+              color: muted,
+              letterSpacing: 1,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(totalBalance),
+              style: const TextStyle(
+                color: Color(0xFFF2B8AE),
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
               ),
-              TextButton.icon(
-                onPressed: _createAccount,
-                style: TextButton.styleFrom(
-                  foregroundColor: peach,
-                  minimumSize: const Size(48, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add'),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 10),
-          if (accounts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: Text(
-                'No accounts yet. Tap "Add" to create one.',
-                style: TextStyle(color: Colors.white70, fontSize: 12.5),
-              ),
-            )
-          else
-            SizedBox(
-              height: 52,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(right: 8),
-                itemCount: accounts.length,
-                separatorBuilder: (context, index) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final a = accounts[index];
-                  final selected = a['id'].toString() == selectedAccountId;
+          Row(
+            children: [
+              for (var i = 0; i < fundTypes.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: _fundBox(fundTypes[i])),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Tap to choose',
+            style: TextStyle(color: muted, fontSize: 10.5),
+          ),
+        ],
+      ),
+    );
+  }
 
-                  return GestureDetector(
-                    onTap: () =>
-                        setState(() => selectedAccountId = a['id'].toString()),
-                    onLongPress: () => _deleteAccount(a),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: selected ? peach.withOpacity(.14) : card,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: selected ? peach : border.withOpacity(.7),
-                          width: selected ? 1.4 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _typeIcon(a['account_type']?.toString()),
-                            color: peach,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 9),
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 110,
-                                ),
-                                child: Text(
-                                  a['account_name']?.toString() ?? 'Account',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                _money((a['balance'] as num?)?.toDouble() ?? 0),
-                                style: const TextStyle(
-                                  color: peach,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+  Widget _fundBox(String type) {
+    final selected = type == selectedType;
+
+    return GestureDetector(
+      onTap: () => setState(() => selectedType = type),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? peach.withOpacity(.14) : card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? peach : border.withOpacity(.7),
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Icon(_typeIcon(type), color: peach, size: 20),
+            const SizedBox(height: 6),
+            Text(
+              _typeName(type),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 11.5,
               ),
             ),
-          if (accounts.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'Tap to choose · hold to delete',
-              style: TextStyle(color: muted, fontSize: 10.5),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _money(_balanceOfType(type)),
+                style: const TextStyle(
+                  color: peach,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }
 
   Widget _form() {
     final dropdownItems = <DropdownMenuItem<String>>[
-      ...accounts.map(
-        (a) => DropdownMenuItem(
-          value: a['id'].toString(),
+      for (final t in fundTypes)
+        DropdownMenuItem(
+          value: t,
           child: Text(
-            '${a['account_name']}  ·  ${_money((a['balance'] as num?)?.toDouble() ?? 0)}',
+            '${_typeName(t)}  ·  ${_money(_balanceOfType(t))}',
             overflow: TextOverflow.ellipsis,
           ),
         ),
-      ),
-      const DropdownMenuItem(
-        value: newAccountValue,
-        child: Text('+ New account', style: TextStyle(color: peach)),
-      ),
     ];
 
     return Container(
@@ -741,53 +586,24 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
               fontSize: 26,
               fontWeight: FontWeight.bold,
             ),
-            decoration: _inputDecoration('Amount (৳)'),
+            decoration: _inputDecoration(
+              'Amount (${CurrencyService.symbol.trim()})',
+            ),
           ),
           const SizedBox(height: 12),
-          if (accounts.isEmpty)
-            // No account yet: show a clear button instead of an empty dropdown
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: OutlinedButton.icon(
-                onPressed: _createAccount,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: peach,
-                  side: const BorderSide(color: peach),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.add),
-                label: Text(
-                  widget.isIncome
-                      ? 'Create an account to add money to'
-                      : 'Create an account to pay from',
-                ),
-              ),
-            )
-          else
-            DropdownButtonFormField<String>(
-              value: selectedAccountId,
-              isExpanded: true,
-              dropdownColor: cardLight,
-              style: const TextStyle(color: Colors.white),
-              decoration: _inputDecoration(
-                widget.isIncome ? 'Add money to' : 'Pay from',
-              ),
-              items: dropdownItems,
-              hint: const Text(
-                'Choose an account',
-                style: TextStyle(color: muted),
-              ),
-              onChanged: (value) {
-                if (value == newAccountValue) {
-                  _createAccount();
-                } else {
-                  setState(() => selectedAccountId = value);
-                }
-              },
+          DropdownButtonFormField<String>(
+            value: selectedType,
+            isExpanded: true,
+            dropdownColor: cardLight,
+            style: const TextStyle(color: Colors.white),
+            decoration: _inputDecoration(
+              widget.isIncome ? 'Add money to' : 'Pay from',
             ),
+            items: dropdownItems,
+            onChanged: (value) {
+              if (value != null) setState(() => selectedType = value);
+            },
+          ),
           if (!widget.isIncome) ...[
             const SizedBox(height: 14),
             const Text(
@@ -977,7 +793,7 @@ class _SimpleEntryScreenState extends State<SimpleEntryScreen> {
                 const SizedBox(height: 3),
                 Text(
                   '${categoryName != null ? '$categoryName · ' : ''}'
-                  '${account?['account_name'] ?? 'Account'} · $date',
+                  '${account == null ? 'Fund' : _typeName(_typeOf(account))} · $date',
                   style: const TextStyle(color: muted, fontSize: 11.5),
                 ),
               ],

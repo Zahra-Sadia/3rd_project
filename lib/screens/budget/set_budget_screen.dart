@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../categories/category_helpers.dart';
 import '../../widgets/bottom_navigation.dart';
+import '../../services/currency_service.dart';
 
 /// Budget screen: one total budget for a month that starts on the day you
 /// set it, plus a limit for each of your own expense categories.
@@ -107,16 +108,7 @@ class _SetBudgetScreenState extends State<SetBudgetScreen>
 
   String _short(DateTime d) => '${d.day} ${_monthsShort[d.month - 1]}';
 
-  String _money(double amount) {
-    final text = amount
-        .abs()
-        .toStringAsFixed(0)
-        .replaceAllMapped(
-          RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-          (match) => '${match[1]},',
-        );
-    return '৳$text';
-  }
+  String _money(double amount) => CurrencyService.format(amount);
 
   double _n(dynamic v) => (v as num?)?.toDouble() ?? 0;
 
@@ -248,7 +240,7 @@ class _SetBudgetScreenState extends State<SetBudgetScreen>
                   ),
                   style: const TextStyle(color: Colors.white, fontSize: 18),
                   decoration: _decoration('Enter your amount').copyWith(
-                    prefixText: '৳ ',
+                    prefixText: '${CurrencyService.symbol} ',
                     prefixStyle: const TextStyle(color: peach, fontSize: 18),
                     helperText: totalLimit > 0
                         ? 'Current budget: ${_money(totalLimit)}'
@@ -354,7 +346,7 @@ class _SetBudgetScreenState extends State<SetBudgetScreen>
               .eq('month', _key(savedStart!));
         }
       } else {
-        var amount = double.tryParse(amountC.text.trim()) ?? 0;
+        var amount = CurrencyService.parse(amountC.text) ?? 0;
         // Empty box while editing: keep the current amount (e.g. only the
         // start date was changed).
         if (amount <= 0 && savedStart != null && totalLimit > 0) {
@@ -408,7 +400,7 @@ class _SetBudgetScreenState extends State<SetBudgetScreen>
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           style: const TextStyle(color: Colors.white, fontSize: 18),
           decoration: _decoration('Enter your amount').copyWith(
-            prefixText: '৳ ',
+            prefixText: '${CurrencyService.symbol} ',
             prefixStyle: const TextStyle(color: peach, fontSize: 18),
             helperText: current > 0
                 ? 'Current budget: ${_money(current)}'
@@ -442,7 +434,7 @@ class _SetBudgetScreenState extends State<SetBudgetScreen>
 
     final amount = action == 'remove'
         ? 0.0
-        : (double.tryParse(amountC.text.trim()) ?? 0);
+        : (CurrencyService.parse(amountC.text) ?? 0);
 
     // Empty box while editing: keep the current amount.
     if (action == 'save' && amount <= 0 && current > 0) return;

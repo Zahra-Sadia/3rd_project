@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../widgets/bottom_navigation.dart';
+import '../categories/category_helpers.dart';
+import '../../services/currency_service.dart';
 
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
@@ -323,14 +325,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
   // Expenses grouped by their category (older entries: by their note).
   List<Map<String, dynamic>> get expenseCategories {
-    const palette = [
-      0xFFE9A39B,
-      0xFF75D7B0,
-      0xFFF2B8AE,
-      0xFFB76E79,
-      0xFFD9C3C0,
-      0xFFE58B83,
-    ];
+    final palette = [for (final c in categoryColors) c.value];
     final totals = <String, double>{};
     final style = <String, Map<String, dynamic>>{};
 
@@ -359,30 +354,23 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     ];
   }
 
-  static const List<Color> _donutPalette = [
-    Color(0xFFE9A39B),
-    Color(0xFF75D7B0),
-    Color(0xFFF2B8AE),
-    Color(0xFFB76E79),
-    Color(0xFFD9C3C0),
-    Color(0xFFE58B83),
-  ];
+  // Same colours as the Goals screen.
+  static const List<Color> _donutPalette = categoryColors;
 
-  String _accountName(Map<String, dynamic> a) {
-    final name = a['account_name']?.toString().trim() ?? '';
-    if (name.isNotEmpty) return name;
+  // Only three funds exist: Card, Mobile Banking and Cash.
+  String _fundName(Map<String, dynamic> a) {
     final type = a['account_type']?.toString() ?? '';
-    return type.isEmpty ? 'Account' : type;
+    if (type == 'card') return 'Card';
+    if (type == 'mobile_banking') return 'Mobile Banking';
+    return 'Cash';
   }
 
-  // Expenses of the selected period, grouped by account.
+  // Expenses of the selected period, grouped by fund.
   List<_DonutSlice> get spendingByAccount {
-    final names = {
-      for (final a in accounts) a['id'].toString(): _accountName(a),
-    };
+    final names = {for (final a in accounts) a['id'].toString(): _fundName(a)};
     final totals = <String, double>{};
     for (final r in accountRecords) {
-      final name = names[r['account_id']?.toString()] ?? 'Other';
+      final name = names[r['account_id']?.toString()] ?? 'Cash';
       totals[name] = (totals[name] ?? 0) + _recordAmount(r);
     }
     final list = totals.entries.where((e) => e.value > 0).toList()
@@ -397,28 +385,27 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     ];
   }
 
-  // Current balance of every account (only accounts with money in them).
+  // Current balance of each fund (only funds with money in them).
   List<_DonutSlice> get balanceByAccount {
-    final list =
-        accounts
-            .where((a) => ((a['balance'] as num?)?.toDouble() ?? 0) > 0)
-            .toList()
-          ..sort(
-            (a, b) => ((b['balance'] as num?)?.toDouble() ?? 0).compareTo(
-              (a['balance'] as num?)?.toDouble() ?? 0,
-            ),
-          );
+    final totals = <String, double>{};
+    for (final a in accounts) {
+      final name = _fundName(a);
+      totals[name] =
+          (totals[name] ?? 0) + ((a['balance'] as num?)?.toDouble() ?? 0);
+    }
+    final list = totals.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     return [
       for (var i = 0; i < list.length; i++)
         _DonutSlice(
-          _accountName(list[i]),
-          (list[i]['balance'] as num).toDouble(),
+          list[i].key,
+          list[i].value,
           _donutPalette[i % _donutPalette.length],
         ),
     ];
   }
 
-  // Donut + legend. Used by all three pie cards.
+  // Big thin ring + list. Used by all three pie cards.
   Widget _donutBlock({
     required List<_DonutSlice> slices,
     required String centerTop,
@@ -428,82 +415,88 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
     return Column(
       children: [
-        SizedBox(
-          width: 170,
-          height: 170,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              CustomPaint(
-                size: const Size(170, 170),
-                painter: _DonutPainter(slices: slices, trackColor: border),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
+        LayoutBuilder(
+          builder: (context, box) {
+            final ring = math.min(box.maxWidth, 300.0);
+            return SizedBox(
+              width: ring,
+              height: ring,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  Text(
-                    centerBottom,
-                    style: const TextStyle(color: muted, fontSize: 10),
+                  CustomPaint(
+                    size: Size(ring, ring),
+                    painter: _DonutPainter(slices: slices, trackColor: border),
                   ),
-                  const SizedBox(height: 3),
                   SizedBox(
-                    width: 100,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        centerTop,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
+                    width: ring * .6,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          centerBottom,
+                          style: const TextStyle(color: muted, fontSize: 12),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            centerTop,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         ),
         const SizedBox(height: 14),
         ...slices.map((slice) {
           final percent = total > 0 ? slice.value / total * 100 : 0.0;
           return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
             child: Row(
               children: [
                 Container(
-                  width: 10,
-                  height: 10,
+                  width: 11,
+                  height: 11,
                   decoration: BoxDecoration(
                     color: slice.color,
                     shape: BoxShape.circle,
                   ),
                 ),
-                const SizedBox(width: 9),
+                const SizedBox(width: 14),
                 Expanded(
-                  child: Text(
-                    slice.label,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        slice.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        money(slice.value),
+                        style: const TextStyle(color: muted, fontSize: 11.5),
+                      ),
+                    ],
                   ),
                 ),
                 Text(
-                  money(slice.value),
-                  style: TextStyle(
-                    color: slice.color,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 44,
-                  child: Text(
-                    '${percent.toStringAsFixed(1)}%',
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(color: muted, fontSize: 11),
-                  ),
+                  '${percent.toStringAsFixed(percent == percent.roundToDouble() ? 0 : 1)}%',
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
                 ),
               ],
             ),
@@ -541,9 +534,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
     if (slices.isEmpty) {
       return cardContainer(
-        child: emptyMessage(
-          'No expenses added for $periodLabel, or your records have no account linked yet.',
-        ),
+        child: emptyMessage('No expenses added for $periodLabel.'),
       );
     }
 
@@ -562,7 +553,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
     if (slices.isEmpty) {
       return cardContainer(
-        child: emptyMessage('Add money to an account to see the split.'),
+        child: emptyMessage('Add money to a fund to see the split.'),
       );
     }
 
@@ -575,23 +566,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  String money(double amount) {
-    final value = amount.abs().toStringAsFixed(2);
-    final parts = value.split('.');
-    final digits = parts[0];
-
-    final formatted = digits.replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (match) => ',',
-    );
-
-    final sign = amount < 0 ? '-' : '';
-    return '$sign৳$formatted.${parts[1]}';
-  }
+  // Amounts are saved in BDT and shown in the chosen currency.
+  String money(double amount) => CurrencyService.format(amount, decimals: true);
 
   Color _categoryColor(dynamic value) {
     if (value is num) {
-      return Color(value.toInt());
+      return categoryColorFor(value);
     }
     return peach;
   }
@@ -750,7 +730,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                     selectedPeriod == 'Year'
                         ? 'Monthly activity'
                         : 'Daily activity',
-                    subtitle: 'Actual income and expenses · $periodLabel',
+                    subtitle: 'Income and expenses · $periodLabel',
                   ),
                   _dailyActivityCard(),
 
@@ -794,15 +774,16 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
                   sectionTitle(
                     'Where your balance sits',
-                    subtitle: 'Share of each account in your total balance',
+                    subtitle:
+                        'Share of Card, Mobile Banking and Cash in your balance',
                   ),
                   _balanceDonutCard(),
 
                   const SizedBox(height: 25),
 
                   sectionTitle(
-                    'Spending by account',
-                    subtitle: 'Cash, card and mobile banking · $periodLabel',
+                    'Spending by fund',
+                    subtitle: 'Card, mobile banking and cash · $periodLabel',
                   ),
                   _spendingByAccountCard(),
 
@@ -815,7 +796,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
                   sectionTitle(
                     'Savings · last 6 months',
-                    subtitle: 'Actual income minus actual expenses',
+                    subtitle: 'Income minus expenses',
                   ),
                   _sixMonthSavingsCard(),
 
@@ -1082,15 +1063,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         children: [
           Row(
             children: [
-              _legendDot(green, 'Actual income'),
+              _legendDot(green, 'Income'),
               const SizedBox(width: 16),
-              _legendDot(red, 'Actual expense'),
+              _legendDot(red, 'Expense'),
             ],
           ),
           const SizedBox(height: 16),
           if (!hasData)
             emptyMessage(
-              'No actual income or expenses recorded for ${periodLabel.toLowerCase()}.',
+              'No income or expenses recorded for ${periodLabel.toLowerCase()}.',
             )
           else
             _scrollChart(
@@ -1123,7 +1104,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Actual income',
+                'Income',
                 style: TextStyle(color: muted, fontSize: 12),
               ),
               Text(
@@ -1141,7 +1122,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Actual expenses',
+                'Expenses',
                 style: TextStyle(color: muted, fontSize: 12),
               ),
               Text(
@@ -1469,20 +1450,7 @@ class _MonthSaving {
   const _MonthSaving(this.label, this.amount);
 }
 
-String _compactMoney(double value) {
-  final absolute = value.abs();
-  String text;
-
-  if (absolute >= 1000000) {
-    text = '${(absolute / 1000000).toStringAsFixed(1)}M';
-  } else if (absolute >= 1000) {
-    text = '${(absolute / 1000).toStringAsFixed(1)}k';
-  } else {
-    text = absolute.toStringAsFixed(0);
-  }
-
-  return value < 0 ? '-$text' : text;
-}
+String _compactMoney(double value) => CurrencyService.compact(value);
 
 void _drawText(
   Canvas canvas,
@@ -1846,7 +1814,7 @@ class _DonutSlice {
   const _DonutSlice(this.label, this.value, this.color);
 }
 
-// Donut chart drawn with Flutter's own canvas (no package needed).
+// Thin ring with rounded ends, drawn with Flutter's own canvas.
 class _DonutPainter extends CustomPainter {
   final List<_DonutSlice> slices;
   final Color trackColor;
@@ -1855,47 +1823,54 @@ class _DonutPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const stroke = 24.0;
-    final rect = Rect.fromLTWH(
-      stroke / 2,
-      stroke / 2,
-      size.width - stroke,
-      size.height - stroke,
-    );
+    const stroke = 7.0;
+    const gap = 0.035; // tiny space between colours
+    final center = size.center(Offset.zero);
+    final radius = size.width / 2 - stroke / 2 - 4;
+    final rect = Rect.fromCircle(center: center, radius: radius);
 
-    canvas.drawArc(
-      rect,
+    final total = slices.fold<double>(
       0,
-      math.pi * 2,
-      false,
-      Paint()
-        ..color = trackColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke,
+      (s, e) => s + (e.value > 0 ? e.value : 0),
     );
+    if (total <= 0) {
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = trackColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke,
+      );
+      return;
+    }
 
-    final total = slices.fold<double>(0, (s, e) => s + e.value);
-    if (total <= 0) return;
-
-    // A small gap between slices looks cleaner (not for a single slice).
-    final gap = slices.length > 1 ? 0.05 : 0.0;
+    final parts = slices.where((e) => e.value > 0).toList();
+    final capAngle = stroke / radius;
     var start = -math.pi / 2;
 
-    for (final slice in slices) {
+    for (final slice in parts) {
       final sweep = slice.value / total * math.pi * 2;
-      final drawSweep = math.max(sweep - gap, 0.01);
+      final paint = Paint()
+        ..color = slice.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round;
 
-      canvas.drawArc(
-        rect,
-        start + gap / 2,
-        drawSweep,
-        false,
-        Paint()
-          ..color = slice.color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke
-          ..strokeCap = StrokeCap.butt,
-      );
+      if (parts.length == 1) {
+        canvas.drawArc(rect, start, math.pi * 2, false, paint);
+      } else {
+        // Very small parts still get a visible dot.
+        var visible = sweep - gap - capAngle;
+        if (visible < 0.004) visible = 0.004;
+        canvas.drawArc(
+          rect,
+          start + (sweep - visible) / 2,
+          visible,
+          false,
+          paint,
+        );
+      }
 
       start += sweep;
     }

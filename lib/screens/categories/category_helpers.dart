@@ -101,6 +101,8 @@ Future<bool> showCategoryDialog(
             )
             .clamp(0, categoryColors.length - 1);
 
+  String? nameError; // shown under the name box
+
   final saved = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -118,9 +120,23 @@ Future<bool> showCategoryDialog(
               TextField(
                 controller: nameController,
                 style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
+                onChanged: (_) {
+                  if (nameError != null) setDialog(() => nameError = null);
+                },
+                decoration: InputDecoration(
                   labelText: 'Name (e.g. Food)',
-                  labelStyle: TextStyle(color: muted),
+                  labelStyle: const TextStyle(color: muted),
+                  errorText: nameError,
+                  errorStyle: const TextStyle(color: Color(0xFFE58B83)),
+                  enabledBorder: const UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white54),
+                  ),
+                  errorBorder: const UnderlineInputBorder(
+                    borderSide: BorderSide(color: Color(0xFFE58B83)),
+                  ),
+                  focusedErrorBorder: const UnderlineInputBorder(
+                    borderSide: BorderSide(color: Color(0xFFE58B83)),
+                  ),
                 ),
               ),
               const SizedBox(height: 14),
@@ -196,7 +212,10 @@ Future<bool> showCategoryDialog(
             ),
             onPressed: () async {
               final name = nameController.text.trim();
-              if (name.isEmpty) return;
+              if (name.isEmpty) {
+                setDialog(() => nameError = 'Please enter a category name.');
+                return;
+              }
 
               final user = supabase.auth.currentUser;
               if (user == null) return;

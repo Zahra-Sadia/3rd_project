@@ -187,11 +187,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                   const SizedBox(height: 15),
 
+                  // Email is only shown. It cannot be changed because a new
+                  // email would need to be verified.
                   TextField(
                     controller: emailController,
                     enabled: false,
-                    style: const TextStyle(color: textColor),
-                    decoration: inputDecoration("Email", Icons.email_outlined),
+                    readOnly: true,
+                    style: const TextStyle(color: subTextColor),
+                    decoration: inputDecoration("Email", Icons.email_outlined)
+                        .copyWith(
+                          suffixIcon: const Icon(
+                            Icons.lock_outline,
+                            color: subTextColor,
+                            size: 18,
+                          ),
+                          helperText: "Email cannot be changed.",
+                          helperStyle: const TextStyle(
+                            color: subTextColor,
+                            fontSize: 11.5,
+                          ),
+                        ),
                   ),
                 ],
               ),

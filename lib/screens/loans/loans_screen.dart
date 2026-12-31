@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/bottom_navigation.dart';
+import '../../services/currency_service.dart';
 
 /// Loans & Ledger: money you lent (receivable) and money you borrowed
 /// (payable), with repayments. Loans are not income or expense.
@@ -51,17 +52,7 @@ class _LoansScreenState extends State<LoansScreen> {
   String _key(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  String _money(double v) {
-    final fixed = v == v.roundToDouble()
-        ? v.toStringAsFixed(0)
-        : v.toStringAsFixed(2);
-    final parts = fixed.split('.');
-    final whole = parts[0].replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (m) => ',',
-    );
-    return '৳ $whole${parts.length > 1 ? '.${parts[1]}' : ''}';
-  }
+  String _money(double v) => CurrencyService.format(v);
 
   String _prettyDate(String raw) {
     const months = [
@@ -84,6 +75,48 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   double _n(dynamic v) => (v as num?)?.toDouble() ?? 0;
+
+  // ---------- funds: Card, Mobile Banking, Cash ----------
+
+  static const List<String> funds = ['card', 'mobile_banking', 'cash'];
+
+  String _fundName(String f) => f == 'card'
+      ? 'Card'
+      : f == 'mobile_banking'
+      ? 'Mobile Banking'
+      : 'Cash';
+
+  // Any old type that is not Card / Mobile Banking counts as Cash.
+  String _fundOf(Map<String, dynamic> a) {
+    final t = a['account_type']?.toString() ?? '';
+    return funds.contains(t) ? t : 'cash';
+  }
+
+  double _fundBalance(String f) => accounts
+      .where((a) => _fundOf(a) == f)
+      .fold<double>(0, (s, a) => s + _n(a['balance']));
+
+  // The real account used for a fund. Money going OUT uses an account that
+  // has enough money; money coming IN uses the first account.
+  String _accountIdFor(String fund, double amount, {required bool moneyOut}) {
+    final list = accounts.where((a) => _fundOf(a) == fund).toList();
+    if (list.isEmpty) return '';
+    if (!moneyOut) return list.first['id'].toString();
+    list.sort((x, y) => _n(y['balance']).compareTo(_n(x['balance'])));
+    final enough = list.where((a) => _n(a['balance']) >= amount);
+    return (enough.isNotEmpty ? enough.first : list.first)['id'].toString();
+  }
+
+  List<DropdownMenuItem<String>> _fundItems() => [
+    for (final f in funds)
+      DropdownMenuItem(
+        value: f,
+        child: Text(
+          '${_fundName(f)}  ·  ${_money(_fundBalance(f))}',
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+  ];
   double _remaining(Map<String, dynamic> l) =>
       (_n(l['amount']) - _n(l['paid_amount'])).clamp(0, double.infinity);
 
@@ -132,16 +165,40 @@ class _LoansScreenState extends State<LoansScreen> {
           .order('loan_date', ascending: false)
           .order('created_at', ascending: false);
 
-      final accountRows = await supabase
-          .from('financial_accounts')
-          .select('id, account_name, account_type, balance')
-          .eq('user_id', user.id)
-          .order('created_at');
+      Future<List<Map<String, dynamic>>> fetchAccounts() async =>
+          List<Map<String, dynamic>>.from(
+            await supabase
+                .from('financial_accounts')
+                .select('id, account_name, account_type, balance')
+                .eq('user_id', user.id)
+                .order('created_at'),
+          );
+
+      var accountRows = await fetchAccounts();
+
+      // Make sure Card, Mobile Banking and Cash all exist.
+      final missing = [
+        for (final f in funds)
+          if (!accountRows.any((a) => _fundOf(a) == f)) f,
+      ];
+      if (missing.isNotEmpty) {
+        await supabase.from('financial_accounts').insert([
+          for (final f in missing)
+            {
+              'user_id': user.id,
+              'account_name': _fundName(f),
+              'account_type': f,
+              'balance': 0,
+              'currency': 'BDT',
+            },
+        ]);
+        accountRows = await fetchAccounts();
+      }
 
       if (!mounted) return;
       setState(() {
         loans = List<Map<String, dynamic>>.from(loanRows);
-        accounts = List<Map<String, dynamic>>.from(accountRows);
+        accounts = accountRows;
         isLoading = false;
         error = null;
       });
@@ -166,10 +223,7 @@ class _LoansScreenState extends State<LoansScreen> {
     const partyType = 'person'; // kept for the database, not asked anymore
     var loanDate = DateTime.now();
     DateTime? dueDate;
-    // An account is always needed now: start with the first one.
-    String accountId = accounts.isNotEmpty
-        ? accounts.first['id'].toString()
-        : '';
+    var fund = 'card'; // Card, Mobile Banking or Cash
     var saving = false;
 
     await showModalBottomSheet<void>(
@@ -194,7 +248,7 @@ class _LoansScreenState extends State<LoansScreen> {
           }
 
           Future<void> save() async {
-            final amount = double.tryParse(amountC.text.trim());
+            final amount = CurrencyService.parse(amountC.text);
             if (nameC.text.trim().isEmpty) {
               _message('Enter a name.');
               return;
@@ -203,8 +257,13 @@ class _LoansScreenState extends State<LoansScreen> {
               _message('Enter a valid amount.');
               return;
             }
+            final accountId = _accountIdFor(
+              fund,
+              amount,
+              moneyOut: direction == 'lent',
+            );
             if (accountId.isEmpty) {
-              _message('Please create an account first, then add the entry.');
+              _message('Could not find this fund. Please try again.');
               return;
             }
 
@@ -289,7 +348,9 @@ class _LoansScreenState extends State<LoansScreen> {
                       decimal: true,
                     ),
                     style: const TextStyle(color: Colors.white),
-                    decoration: _decoration('Amount (৳)'),
+                    decoration: _decoration(
+                      'Amount (${CurrencyService.symbol.trim()})',
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -315,25 +376,15 @@ class _LoansScreenState extends State<LoansScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    value: accountId.isEmpty ? null : accountId,
+                    value: fund,
                     isExpanded: true,
                     dropdownColor: cardLight,
                     style: const TextStyle(color: Colors.white),
                     decoration: _decoration(
                       direction == 'lent' ? 'Paid from' : 'Received into',
                     ),
-                    items: [
-                      for (final a in accounts)
-                        DropdownMenuItem(
-                          value: a['id'].toString(),
-                          child: Text(
-                            '${a['account_name']}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) =>
-                        setSheet(() => accountId = v ?? accountId),
+                    items: _fundItems(),
+                    onChanged: (v) => setSheet(() => fund = v ?? fund),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -659,11 +710,12 @@ class _LoansScreenState extends State<LoansScreen> {
     final amountC = TextEditingController();
     final noteC = TextEditingController();
     var date = DateTime.now();
-    var accountId = loan['account_id']?.toString() ?? '';
-    if (!accounts.any((a) => a['id'].toString() == accountId)) {
-      // The loan has no (or a deleted) account: use the first one.
-      accountId = accounts.isNotEmpty ? accounts.first['id'].toString() : '';
-    }
+    // Start with the fund the loan used; if it has none, use Card.
+    var fund = 'card';
+    final loanAccount = accounts
+        .where((a) => a['id'].toString() == loan['account_id']?.toString())
+        .firstOrNull;
+    if (loanAccount != null) fund = _fundOf(loanAccount);
 
     final lent = loan['direction'] == 'lent';
 
@@ -686,29 +738,26 @@ class _LoansScreenState extends State<LoansScreen> {
                     decimal: true,
                   ),
                   style: const TextStyle(color: Colors.white),
-                  decoration: _decoration('Amount (৳)').copyWith(
-                    helperText: 'Remaining: ${_money(remaining)}',
-                    helperStyle: const TextStyle(color: muted, fontSize: 11.5),
-                  ),
+                  decoration:
+                      _decoration(
+                        'Amount (${CurrencyService.symbol.trim()})',
+                      ).copyWith(
+                        helperText: 'Remaining: ${_money(remaining)}',
+                        helperStyle: const TextStyle(
+                          color: muted,
+                          fontSize: 11.5,
+                        ),
+                      ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: accountId.isEmpty ? null : accountId,
+                  value: fund,
                   isExpanded: true,
                   dropdownColor: cardLight,
                   style: const TextStyle(color: Colors.white),
                   decoration: _decoration(lent ? 'Received into' : 'Paid from'),
-                  items: [
-                    for (final a in accounts)
-                      DropdownMenuItem(
-                        value: a['id'].toString(),
-                        child: Text(
-                          '${a['account_name']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setDialog(() => accountId = v ?? accountId),
+                  items: _fundItems(),
+                  onChanged: (v) => setDialog(() => fund = v ?? fund),
                 ),
                 const SizedBox(height: 12),
                 _dateButton('Date', _prettyDate(_key(date)), () async {
@@ -747,7 +796,7 @@ class _LoansScreenState extends State<LoansScreen> {
       ),
     );
 
-    final amount = double.tryParse(amountC.text.trim());
+    final amount = CurrencyService.parse(amountC.text);
     final note = noteC.text.trim();
 
     if (ok != true) return;
@@ -755,8 +804,10 @@ class _LoansScreenState extends State<LoansScreen> {
       _message('Enter a valid amount.');
       return;
     }
+    // A payment on money I lent comes IN; on money I borrowed it goes OUT.
+    final accountId = _accountIdFor(fund, amount, moneyOut: !lent);
     if (accountId.isEmpty) {
-      _message('Please create an account first.');
+      _message('Could not find this fund. Please try again.');
       return;
     }
 

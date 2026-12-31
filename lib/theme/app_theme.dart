@@ -29,6 +29,22 @@ class AppTheme {
         bodySmall: TextStyle(color: AppColors.mutedText),
       ),
 
+      // Pop-up messages (SnackBar): dark card with light text, so the
+      // message can always be read.
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: const Color(0xFF181B22),
+        contentTextStyle: const TextStyle(
+          color: AppColors.primaryText,
+          fontSize: 14,
+        ),
+        actionTextColor: AppColors.roseGold,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: Color(0xFF3A3438)),
+        ),
+      ),
+
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.roseGold,

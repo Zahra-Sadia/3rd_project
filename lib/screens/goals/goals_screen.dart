@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/app_colors.dart';
 import '../../widgets/bottom_navigation.dart';
+import '../../services/currency_service.dart';
 
 class GoalsScreen extends StatefulWidget {
   const GoalsScreen({super.key});
@@ -26,26 +27,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
 
   final List<Color> _colors = [_peach, _mint, _blue, _purple, _pink, _orange];
 
-  final Map<String, String> _currencies = {
-    'BDT': '৳',
-    'USD': '\$',
-    'EUR': '€',
-    'GBP': '£',
-    'INR': '₹',
-    'AED': 'د.إ',
-    'SAR': '﷼',
-    'CAD': 'CA\$',
-    'AUD': 'A\$',
-    'JPY': '¥',
-    'CNY': '¥',
-    'CHF': 'Fr.',
-  };
-
-  String _selectedCurrency = 'BDT';
-
-  String get _currencySymbol => _currencies[_selectedCurrency] ?? '৳';
-
-  String _money(double value) => '$_currencySymbol${_amount(value)}';
+  // Amounts are saved in BDT and shown in the chosen currency
+  // (change it from the Home screen).
+  String _money(double value) => CurrencyService.format(value);
 
   List<Map<String, dynamic>> _goals = [];
   List<Map<String, dynamic>> _transactions = [];
@@ -157,49 +141,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
       setState(() => _loading = false);
       _message('Could not load goals: $error');
     }
-  }
-
-  // CURRENCY SELECTOR
-
-  Widget _currencySelector() {
-    return Container(
-      height: 39,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: _panel2,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _peach.withOpacity(.45)),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _selectedCurrency,
-          dropdownColor: _panel2,
-          icon: const Icon(
-            Icons.keyboard_arrow_down_rounded,
-            color: _peach,
-            size: 19,
-          ),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-          items: _currencies.keys.map((currency) {
-            return DropdownMenuItem<String>(
-              value: currency,
-              child: Text(
-                '$currency (${_currencies[currency]})',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            );
-          }).toList(),
-          onChanged: (value) {
-            if (value == null) return;
-            setState(() => _selectedCurrency = value);
-          },
-        ),
-      ),
-    );
   }
 
   // CREATE GOAL
@@ -344,7 +285,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
     );
 
     final targetController = TextEditingController(
-      text: _amount(_number(goal['target_amount'])),
+      text: CurrencyService.inputText(_number(goal['target_amount'])),
     );
 
     Color chosenColor = _colorFromHex(goal['color']);
@@ -512,8 +453,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ? null
                   : () async {
                       final name = nameController.text.trim();
-                      final target = double.tryParse(
-                        targetController.text.trim(),
+                      final target = CurrencyService.parse(
+                        targetController.text,
                       );
 
                       if (name.isEmpty || target == null || target <= 0) {
@@ -967,8 +908,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ? null
                   : () async {
                       final name = nameController.text.trim();
-                      final target = double.tryParse(
-                        targetController.text.trim(),
+                      final target = CurrencyService.parse(
+                        targetController.text,
                       );
 
                       if (name.isEmpty || target == null || target <= 0) {
@@ -1098,8 +1039,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
               onPressed: _saving
                   ? null
                   : () async {
-                      final amount = double.tryParse(
-                        amountController.text.trim(),
+                      final amount = CurrencyService.parse(
+                        amountController.text,
                       );
 
                       if (amount == null || amount <= 0) {
@@ -1246,7 +1187,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 style: const TextStyle(color: _muted, fontSize: 13),
               ),
             ),
-            _currencySelector(),
           ],
         ),
       ],

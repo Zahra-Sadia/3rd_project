@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/bottom_navigation.dart';
+import '../../services/currency_service.dart';
 
 /// All income, expenses and transfers for a month, grouped by day.
 /// Search, filter, edit and delete.
@@ -116,7 +117,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   // filters
   String typeFilter = 'all'; // all | income | expense | transfer
-  String? accountFilter;
+  String? accountFilter; // a fund: card | mobile_banking | cash
+  Map<String, String> fundById = {}; // account id -> fund
   String? categoryFilter;
 
   @override
@@ -140,19 +142,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
 
-  String _money(double amount) {
-    final fixed = amount == amount.roundToDouble()
-        ? amount.abs().toStringAsFixed(0)
-        : amount.abs().toStringAsFixed(2);
-
-    final parts = fixed.split('.');
-    final whole = parts[0].replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]},',
-    );
-
-    return '${amount < 0 ? '-' : ''}৳$whole${parts.length > 1 ? '.${parts[1]}' : ''}';
-  }
+  String _money(double amount) => CurrencyService.format(amount);
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
@@ -202,19 +192,19 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       final accountRows = List<Map<String, dynamic>>.from(
         await supabase
             .from('financial_accounts')
-            .select('id, account_name, account_type')
+            .select('id, account_name, account_type, balance')
             .eq('user_id', user.id)
             .order('created_at'),
       );
 
-      final accountNames = <String, String>{
-        for (final a in accountRows)
-          a['id'].toString(): a['account_name']?.toString() ?? 'Account',
-      };
-
+      // Only three funds exist: Card, Mobile Banking and Cash.
       final accountTypes = <String, String>{
         for (final a in accountRows)
-          a['id'].toString(): a['account_type']?.toString() ?? '',
+          a['id'].toString(): _fundType(a['account_type']?.toString()),
+      };
+
+      final accountNames = <String, String>{
+        for (final e in accountTypes.entries) e.key: _typeLabel(e.value),
       };
 
       final recordRows = List<Map<String, dynamic>>.from(
@@ -340,6 +330,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
       setState(() {
         accounts = accountRows;
+        fundById = accountTypes;
         entries = built;
         isLoading = false;
 
@@ -371,8 +362,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       if (typeFilter != 'all' && e.kind != typeFilter) return false;
 
       if (accountFilter != null &&
-          e.accountId != accountFilter &&
-          e.toAccountId != accountFilter) {
+          fundById[e.accountId] != accountFilter &&
+          fundById[e.toAccountId] != accountFilter) {
         return false;
       }
 
@@ -415,6 +406,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   }
 
   // ---------- actions ----------
+
+  static const List<String> _funds = ['card', 'mobile_banking', 'cash'];
+
+  // Any old type that is not Card / Mobile Banking counts as Cash.
+  String _fundType(String? type) => _funds.contains(type) ? type! : 'cash';
 
   // card -> Card, cash -> Cash, mobile_banking -> Mobile Banking
   String _typeLabel(String? type) {
@@ -481,13 +477,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   Future<void> _showEdit(_Entry entry) async {
     final amountController = TextEditingController(
-      text: entry.amount == entry.amount.roundToDouble()
-          ? entry.amount.toStringAsFixed(0)
-          : entry.amount.toString(),
+      text: CurrencyService.inputText(entry.amount),
     );
     final descriptionController = TextEditingController(text: entry.note ?? '');
 
-    String? accountId = entry.accountId;
+    String fund = _fundType(entry.accountType);
     bool saving = false;
 
     await showModalBottomSheet<void>(
@@ -501,15 +495,33 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             Future<void> save() async {
-              final amount = double.tryParse(amountController.text.trim());
+              final amount = CurrencyService.parse(amountController.text);
 
               if (amount == null || amount <= 0) {
                 _message('Enter a valid amount.');
                 return;
               }
 
+              // Same fund as before: keep the account. Another fund: use an
+              // account of that fund (one with enough money for an expense).
+              String? accountId = entry.accountId;
+              if (fund != _fundType(entry.accountType)) {
+                final list = accounts
+                    .where(
+                      (a) => _fundType(a['account_type']?.toString()) == fund,
+                    )
+                    .toList();
+                double bal(Map<String, dynamic> a) =>
+                    (a['balance'] as num?)?.toDouble() ?? 0;
+                list.sort((x, y) => bal(y).compareTo(bal(x)));
+                final enough = list.where((a) => bal(a) >= amount);
+                accountId = list.isEmpty
+                    ? null
+                    : (enough.isNotEmpty ? enough.first : list.first)['id']
+                          .toString();
+              }
               if (accountId == null) {
-                _message('Choose an account.');
+                _message('Could not find this fund.');
                 return;
               }
 
@@ -567,28 +579,30 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       ),
                       style: const TextStyle(color: Colors.white),
                       decoration: _decoration('Enter amount').copyWith(
-                        prefixText: '৳ ',
+                        prefixText: '${CurrencyService.symbol} ',
                         prefixStyle: const TextStyle(color: peach),
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text('Account', style: TextStyle(color: muted)),
+                    const Text('Fund', style: TextStyle(color: muted)),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
-                      value: accountId,
+                      value: fund,
                       isExpanded: true,
                       dropdownColor: cardLight,
                       style: const TextStyle(color: Colors.white),
-                      decoration: _decoration('Select account'),
-                      items: accounts.map((a) {
-                        return DropdownMenuItem<String>(
-                          value: a['id'].toString(),
-                          child: Text(a['account_name']?.toString() ?? ''),
-                        );
-                      }).toList(),
+                      decoration: _decoration('Select fund'),
+                      items: [
+                        for (final t in _funds)
+                          DropdownMenuItem<String>(
+                            value: t,
+                            child: Text(_typeLabel(t)),
+                          ),
+                      ],
                       onChanged: saving
                           ? null
-                          : (value) => setSheetState(() => accountId = value),
+                          : (value) =>
+                                setSheetState(() => fund = value ?? fund),
                     ),
                     const SizedBox(height: 16),
                     const Text('Description', style: TextStyle(color: muted)),
@@ -718,8 +732,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   _detailRow('From', entry.accountName),
                   _detailRow('To', entry.toAccountName ?? ''),
                 ] else ...[
-                  _detailRow('Account', entry.accountName),
-                  _detailRow('Account type', _typeLabel(entry.accountType)),
+                  _detailRow('Fund', _typeLabel(entry.accountType)),
                   if (entry.categoryName != null)
                     _detailRow('Category', entry.categoryName!),
                 ],
@@ -1007,12 +1020,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           ..sort();
 
     final accountName = accountFilter == null
-        ? 'All accounts'
-        : accounts
-                  .where((a) => a['id'].toString() == accountFilter)
-                  .firstOrNull?['account_name']
-                  ?.toString() ??
-              'Account';
+        ? 'All funds'
+        : _typeLabel(accountFilter);
 
     return Row(
       children: [
@@ -1022,15 +1031,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             label: accountName,
             active: accountFilter != null,
             items: [
-              const PopupMenuItem(
-                value: '__all__',
-                child: Text('All accounts'),
-              ),
-              for (final a in accounts)
-                PopupMenuItem(
-                  value: a['id'].toString(),
-                  child: Text(a['account_name']?.toString() ?? 'Account'),
-                ),
+              const PopupMenuItem(value: '__all__', child: Text('All funds')),
+              for (final t in _funds)
+                PopupMenuItem(value: t, child: Text(_typeLabel(t))),
             ],
             onSelected: (value) => setState(
               () => accountFilter = value == '__all__' ? null : value,
@@ -1175,7 +1178,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
     final subtitle = isTransfer
         ? '${entry.accountName} → ${entry.toAccountName}'
-        : '${_typeLabel(entry.accountType)} · ${entry.accountName}';
+        : _typeLabel(entry.accountType);
 
     final sign = entry.kind == 'income'
         ? '+'
